@@ -230,10 +230,11 @@ Every rule is asserted from both sides against a matched pair of fixtures:
   there, so a rule that fires on everything is caught.
 
 A one-sided suite would pass on a checker that flags every element on every page, which is as
-useless as one that flags nothing. The suite also asserts that `clean.html` produced 44 positive
-determinations rather than silently checking nothing, that zero contrast pairs on it came back
-`incomplete`, and that every reported selector actually resolves to an element in the page it was
-reported against.
+useless as one that flags nothing. The suite also asserts a floor on the positive determinations
+`clean.html` produces, so a checker that silently examines nothing cannot pass: at least 20 overall,
+at least 12 from the contrast check and at least 8 from the Tab walk. The current run produces 44.
+It further asserts that zero contrast pairs on that page came back `incomplete`, and that every
+reported selector resolves to an element in the page it was reported against.
 
 ### The verify command was attacked before being trusted
 
