@@ -1,0 +1,66 @@
+name: a11y-sweep
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  self-test:
+    name: verify the audit itself
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      - name: install chromium
+        run: npx playwright install --with-deps chromium
+      - name: verify
+        run: bash scripts/verify.sh
+
+  sweep-targets:
+    name: audit the configured targets
+    runs-on: ubuntu-latest
+    # Only runs when a targets.json exists in the checkout. Without one there is nothing to
+    # audit, and inventing a target list would make this job green for no reason.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      - name: install chromium
+        run: npx playwright install --with-deps chromium
+      - name: check for a target list
+        id: targets
+        run: |
+          if [ -f targets.json ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "No targets.json in this checkout, so there is nothing to sweep." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: sweep
+        if: steps.targets.outputs.present == 'true'
+        run: |
+          node bin/a11y-sweep.mjs \
+            --targets targets.json \
+            --baseline a11y-baseline.json \
+            --markdown a11y-report.md \
+            --json a11y-report.json
+      - name: attach the report to the run summary
+        if: always() && steps.targets.outputs.present == 'true' && hashFiles('a11y-report.md') != ''
+        run: cat a11y-report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: upload the report
+        if: always() && steps.targets.outputs.present == 'true' && hashFiles('a11y-report.md') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: a11y-report
+          path: |
+            a11y-report.md
+            a11y-report.json

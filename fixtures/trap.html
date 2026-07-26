@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keyboard trap fixture for a11y-sweep</title>
+<style>
+  body { background-color: #ffffff; color: #1a1a1a; font: 16px/1.6 system-ui, sans-serif; padding: 24px; }
+  button { min-height: 44px; min-width: 44px; padding: 10px 16px; background-color: #0b57d0; color: #ffffff; border: 1px solid #0b57d0; }
+  :focus-visible { outline: 3px solid #0b57d0; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Keyboard trap</h1>
+  <p>The second button refuses to give up focus, which is a WCAG 2.1.2 failure. It is isolated in
+    its own fixture so the Tab walk in the main fixtures stays deterministic.</p>
+  <p><button id="first" type="button">First, behaves normally</button></p>
+  <p><button id="trap" type="button">Second, traps the keyboard</button></p>
+  <p><button id="third" type="button">Third, never reachable by Tab</button></p>
+</main>
+<script>
+  // Swallowing the Tab key is how hand-rolled modal focus management traps keyboard users:
+  // the author wanted to cycle focus inside the dialog and forgot the cycle.
+  document.getElementById('trap').addEventListener('keydown', function (e) {
+    if (e.key === 'Tab') e.preventDefault();
+  });
+</script>
+</body>
+</html>

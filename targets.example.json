@@ -1,0 +1,15 @@
+{
+  "_comment": [
+    "Copy this to targets.json and put your own pages in it. targets.json is gitignored so a",
+    "list of not-yet-public staging URLs never lands in the repo. Every entry needs a stable",
+    "name, because the name is what the baseline fingerprints are keyed on: renaming a target",
+    "invalidates its baseline entries and every violation on it looks new.",
+    "",
+    "Entries may be http(s) URLs or paths to local HTML files."
+  ],
+  "targets": [
+    { "name": "w3c-wcag22", "url": "https://www.w3.org/TR/WCAG22/" },
+    { "name": "example-com", "url": "https://example.com/" },
+    { "name": "local-build", "url": "./dist/index.html" }
+  ]
+}

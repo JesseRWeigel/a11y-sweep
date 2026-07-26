@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clean control fixture for a11y-sweep</title>
+<style>
+  /* Positive control. Every rule the sweep implements is satisfied here, in both colour
+     schemes and with prefers-reduced-motion either way. A checker that flags this page has a
+     false positive, which is why the test suite asserts zero failures against it. */
+
+  :root {
+    --page-bg: #ffffff;
+    --page-fg: #1a1a1a;
+    --muted-fg: #595959;   /* 7.0:1 on white, above the 4.5:1 AA threshold for body text */
+    --accent: #0b57d0;     /* 6.4:1 on white */
+    --accent-fg: #ffffff;
+    --field-border: #595959;
+    --focus-ring: #0b57d0;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page-bg: #12141a;
+      --page-fg: #e8eaed;  /* 15.1:1 on #12141a */
+      --muted-fg: #9aa0a6; /* 7.7:1 on #12141a */
+      --accent: #a8c7fa;   /* 10.8:1 on #12141a */
+      --accent-fg: #12141a;
+      --field-border: #9aa0a6;
+      --focus-ring: #a8c7fa;
+    }
+  }
+
+  html { scroll-behavior: auto; }
+
+  body {
+    background-color: var(--page-bg);
+    color: var(--page-fg);
+    font: 16px/1.6 system-ui, sans-serif;
+    margin: 0;
+    padding: 24px;
+  }
+
+  header, main, footer { max-width: 46rem; margin: 0 auto; }
+  h1 { font-size: 2rem; }
+  h2 { font-size: 1.4rem; margin-top: 2rem; }
+  h3 { font-size: 1.1rem; }
+  p { margin: 0.8rem 0; }
+  .muted { color: var(--muted-fg); }
+
+  nav a {
+    color: var(--accent);
+    display: inline-block;
+    min-height: 24px;
+    min-width: 24px;
+    padding: 12px 10px;
+    margin: 4px 0;
+  }
+
+  button {
+    background-color: var(--accent);
+    color: var(--accent-fg);
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    font: inherit;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 10px 18px;
+  }
+
+  input, select, textarea {
+    background-color: var(--page-bg);
+    color: var(--page-fg);
+    border: 1px solid var(--field-border);
+    border-radius: 4px;
+    font: inherit;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 8px;
+  }
+
+  label { display: inline-block; min-width: 8rem; padding: 10px 0; }
+
+  /* The focus indicator is a ring around the control, not a colour change inside it, and it
+     clears 3:1 against the page background in both schemes. */
+  :focus-visible {
+    outline: 3px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  /* Motion is opt-in. Declaring it inside no-preference means the computed animation-name is
+     `none` under reduce, so there is nothing for the reduced-motion pass to find. */
+  @media (prefers-reduced-motion: no-preference) {
+    @keyframes gentle-fade {
+      from { opacity: 0.6; }
+      to { opacity: 1; }
+    }
+    .fade { animation: gentle-fade 600ms ease-out 1; }
+    button, nav a { transition: background-color 150ms ease; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <nav aria-label="Primary">
+    <a href="#content">Skip to the main content</a>
+    <a href="https://www.w3.org/TR/WCAG22/">Read the WCAG 2.2 specification</a>
+  </nav>
+</header>
+
+<main id="content">
+  <h1 class="fade">Clean control fixture</h1>
+
+  <p>This page exists so the audit can be shown to stay quiet on markup that is correct.
+    It is the other half of a matched pair with <code>violations.html</code>.</p>
+
+  <h2>Colour</h2>
+  <p class="muted">This paragraph uses the muted foreground token, which is chosen to clear the
+    4.5:1 body text threshold in both the light and the dark scheme rather than only in the one
+    the author happened to be looking at.</p>
+
+  <h3>Large text</h3>
+  <p>Heading sizes here are large enough that the 3:1 large-text threshold applies to them, and
+    they clear the stricter body threshold anyway.</p>
+
+  <h2>Controls</h2>
+  <form aria-label="Fixture controls">
+    <p><label for="who">Your name</label>
+      <input id="who" name="who" type="text" autocomplete="name"></p>
+    <p><label for="notes">Notes</label>
+      <textarea id="notes" name="notes" rows="3"></textarea></p>
+    <p><label for="scheme">Preferred scheme</label>
+      <select id="scheme" name="scheme">
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select></p>
+    <p><button type="submit">Run the audit</button></p>
+  </form>
+
+  <h2>Images</h2>
+  <p><img
+      src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+      alt="Placeholder square standing in for a screenshot"
+      width="48" height="48"></p>
+</main>
+
+<footer>
+  <p class="muted">Fixture for a11y-sweep. No network requests, no tracking, no external assets.</p>
+</footer>
+
+<script>
+  // Script-driven motion, gated on the preference. The audit's probe records that this page
+  // asked about prefers-reduced-motion, so the "animates without asking" finding does not fire.
+  (function () {
+    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (reduce.matches) return;
+    var start = Date.now();
+    (function tick() {
+      if (Date.now() - start > 1200) return;
+      window.requestAnimationFrame(tick);
+    }());
+  }());
+</script>
+</body>
+</html>

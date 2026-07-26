@@ -1,0 +1,96 @@
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, user-scalable=no, maximum-scale=1">
+<style>
+  /* Negative control. Every rule the sweep implements is broken here at least once, so the test
+     suite can assert that each rule actually fires. A checker that finds nothing on this page is
+     broken, which is the failure mode a positive-only test suite never catches.
+
+     Note there is no <!doctype html> and no lang or title, on purpose. */
+
+  :root {
+    --muted: #999999;       /* 2.85:1 on white, below the 4.5:1 AA body text threshold */
+    --ghost-border: #f0f0f0; /* 1.13:1 on white, below the 3:1 non-text threshold */
+  }
+
+  html { scroll-behavior: smooth; }
+
+  body {
+    background-color: #ffffff;
+    color: #1a1a1a;
+    font: 16px/1.5 system-ui, sans-serif;
+    padding: 20px;
+  }
+
+  .muted { color: var(--muted); }
+
+  /* Passes in the light scheme, fails in the dark one. This is the case a single-theme audit
+     misses, and the test suite asserts the finding is present for dark and absent for light. */
+  .dark-only { color: #333333; background-color: #ffffff; }
+  @media (prefers-color-scheme: dark) {
+    .dark-only { background-color: #2a2a2a; }
+  }
+
+  /* The classic 2.4.7 failure: the ring is removed and nothing replaces it. */
+  *:focus { outline: none; }
+
+  /* Present but invisible, which 2.4.11 treats as no better than absent. */
+  #weak-focus:focus { outline: 2px solid #f2f2f2; }
+  #weak-focus { background-color: #0b57d0; color: #ffffff; border: 1px solid #0b57d0; padding: 10px; }
+
+  .ghost { background: transparent; border: none; color: #1a1a1a; font: inherit; padding: 10px; }
+  input.faint { border: 1px solid var(--ghost-border); background-color: #ffffff; color: #1a1a1a; padding: 10px; }
+
+  @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+  .spinner { animation: spin 1.2s linear infinite; width: 24px; height: 24px; background-color: #1a1a1a; }
+  .slide { transition: opacity 300ms ease; }
+</style>
+</head>
+<body>
+Loose text sitting outside every landmark, unreachable by landmark navigation.
+
+<h3>Document starts at h3</h3>
+
+<p class="muted">Muted body text at 2.85:1 against the page background.</p>
+
+<p class="dark-only">This line only fails in the dark colour scheme.</p>
+
+<h5>And skips from h3 straight to h5</h5>
+
+<h4></h4>
+
+<p><a href="/one">click here</a></p>
+
+<p><a href="/docs/getting-started">documentation</a> and
+   <a href="/docs/api">documentation</a> point at different pages under the same name.</p>
+
+<p><a href="/gallery"><img
+    src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+    width="24" height="24"></a></p>
+
+<p><button class="ghost">Ghost button with no visible boundary</button></p>
+
+<p><input class="faint" type="text"></p>
+
+<p><a href="#weak-focus" tabindex="1">Positive tabindex jumps to the front of the tab order</a></p>
+
+<p><button id="weak-focus" type="button">Almost invisible focus ring</button></p>
+
+<div class="spinner"></div>
+
+<div class="slide">This element keeps a transition under prefers-reduced-motion: reduce.</div>
+
+<video autoplay muted width="200" height="120"></video>
+
+<script>
+  // Script-driven motion that never asks whether the user wants motion. A CSS media query
+  // cannot switch this off, which is why the audit probes requestAnimationFrame directly.
+  (function () {
+    (function tick() {
+      window.requestAnimationFrame(tick);
+    }());
+  }());
+</script>
+</body>
+</html>

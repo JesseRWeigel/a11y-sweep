@@ -1,0 +1,22 @@
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*credentials*
+*secret*
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+dist/
+build/
+.next/
+
+# Your own target list. Kept out of the repo so unreleased staging URLs are not published by
+# accident. Copy targets.example.json to start one.
+targets.json
+
+# Generated reports. Regenerate them rather than committing them.
+a11y-report.md
+a11y-report.json

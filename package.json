@@ -1,0 +1,50 @@
+{
+  "name": "a11y-sweep",
+  "version": "1.0.0",
+  "description": "Scripted axe-core plus contrast, focus and reduced-motion accessibility audit for any set of URLs or local HTML files, run in both colour schemes",
+  "type": "commonjs",
+  "main": "lib/audit.mjs",
+  "bin": {
+    "a11y-sweep": "bin/a11y-sweep.mjs"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "fixtures",
+    "scripts",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test --test-force-exit test/*.test.mjs",
+    "verify": "bash scripts/verify.sh",
+    "sweep": "node bin/a11y-sweep.mjs",
+    "install-browser": "playwright install chromium"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JesseRWeigel/a11y-sweep.git"
+  },
+  "keywords": [
+    "accessibility",
+    "a11y",
+    "wcag",
+    "axe-core",
+    "contrast",
+    "prefers-reduced-motion",
+    "focus-visible"
+  ],
+  "author": "Jesse Weigel",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/JesseRWeigel/a11y-sweep/issues"
+  },
+  "homepage": "https://github.com/JesseRWeigel/a11y-sweep#readme",
+  "dependencies": {
+    "axe-core": "^4.12.1",
+    "playwright-core": "^1.58.2"
+  }
+}
