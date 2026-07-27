@@ -316,13 +316,23 @@ td.num, th.num { font-family: var(--mono); white-space: nowrap; }
   font-size: 0.8em;
   line-height: 1;
 }
+/* The glyph is CSS content rather than a text node, and that is not cosmetic.
+   axe's colour-contrast rule returns "incomplete: element content contains only
+   non-text characters" for a span holding nothing but a tick or a cross. When
+   these marks were text nodes, the first audit of this page came back with 68
+   incomplete results, every one of them a tick or a cross. Pseudo-element
+   content is not a text node, so the glyph is still painted and the audit has
+   something it can decide. */
+.verdict .mark::before { display: block; line-height: 1; }
 .verdict.is-pass { color: var(--ok); }
 .verdict.is-pass .mark { border-radius: 50%; }
+.verdict.is-pass .mark::before { content: "\2713"; }
 .verdict.is-fail { color: var(--bad); }
 .verdict.is-fail .mark { border-radius: 0; }
+.verdict.is-fail .mark::before { content: "\2717"; }
 .verdict.is-warn { color: var(--warn); }
 .verdict.is-warn .mark { border-radius: 0; transform: rotate(45deg); }
-.verdict.is-warn .mark > span { transform: rotate(-45deg); }
+.verdict.is-warn .mark::before { content: "!"; transform: rotate(-45deg); }
 
 /* --- the demo ------------------------------------------------------------ */
 .demo {
@@ -496,9 +506,11 @@ footer p { max-width: 46rem; }
 </style>
 </head>
 <body>
-<a class="skip" href="#main">Skip to main content</a>
-
 <header class="masthead">
+  <!-- The skip link lives inside the banner landmark. Sitting directly on <body>
+       it was the one thing on this page outside every landmark, which the
+       auditor's own landmarks rule reported as a 1.3.1 failure. -->
+  <a class="skip" href="#main">Skip to main content</a>
   <div class="wrap">
     <p class="eyebrow">Accessibility auditing, Playwright and axe-core, catalog task HLTH-046</p>
     <h1>a11y-sweep</h1>
@@ -575,20 +587,21 @@ footer p { max-width: 46rem; }
               <td>Float RGB, rounded after the search</td>
               <td class="num">#777777</td>
               <td class="num">4.4781:1</td>
-              <td><span class="verdict is-fail"><span class="mark" aria-hidden="true"><span>&#10007;</span></span>FAIL</span></td>
+              <td><span class="verdict is-fail"><span class="mark" aria-hidden="true"></span>FAIL</span></td>
             </tr>
             <tr>
               <td>Quantised during the search</td>
               <td class="num">#767676</td>
               <td class="num">4.5422:1</td>
-              <td><span class="verdict is-pass"><span class="mark" aria-hidden="true"><span>&#10003;</span></span>PASS</span></td>
+              <td><span class="verdict is-pass"><span class="mark" aria-hidden="true"></span>PASS</span></td>
             </tr>
           </tbody>
         </table>
       </div>
 
       <p>Both of those numbers are recomputed in your browser in the next section, by the same
-        source code the auditor runs.</p>
+        source code the auditor runs. The check table there recomputes them on load, and the
+        example button loads this exact pair into the demo.</p>
     </section>
 
     <section id="demo" aria-labelledby="h-demo">
@@ -605,6 +618,10 @@ footer p { max-width: 46rem; }
         <code>nearestPassing</code> and its <code>quantize</code> helper. The pre-fix float search
         is reproduced separately so you can see the two disagree on real inputs.</p>
 
+      <p>The starting pair is <code>#5A6470</code> on white, which clears 4.5:1 and misses 7:1, so
+        the two searches can be compared at the AAA target straight away. One button loads the
+        <code>#999999</code> case from section 01.</p>
+
       <noscript>
         <div class="card"><p>This demo needs JavaScript. Everything else on the page is static
           text, so the rest reads normally without it.</p></div>
@@ -618,8 +635,8 @@ footer p { max-width: 46rem; }
             <div class="field">
               <label for="fg-hex">Foreground colour</label>
               <div class="pair">
-                <input type="color" id="fg-swatch" value="#999999" aria-label="Foreground colour picker">
-                <input type="text" id="fg-hex" value="#999999" spellcheck="false" autocomplete="off"
+                <input type="color" id="fg-swatch" value="#5a6470" aria-label="Foreground colour picker">
+                <input type="text" id="fg-hex" value="#5A6470" spellcheck="false" autocomplete="off"
                        inputmode="text" aria-describedby="fg-hint">
               </div>
               <p class="hint" id="fg-hint">Hex, <code>rgb()</code>, <code>hsl()</code> or a basic
@@ -655,21 +672,28 @@ footer p { max-width: 46rem; }
             <div class="field">
               <button type="button" class="action" id="swap">Swap foreground and background</button>
             </div>
+
+            <div class="field">
+              <button type="button" class="action" id="load-999">Load the #999999 on white example</button>
+              <p class="hint">That is the pair from section 01. It fails 4.5:1, which is the point of
+                it, and loading it makes the preview below render failing text. The page does not
+                start in that state, for a reason given in section 06.</p>
+            </div>
           </fieldset>
         </form>
 
         <div class="readout">
           <h3 id="h-measured" style="margin-top:0">Measured contrast</h3>
-          <p class="ratio" id="ratio-out"><span id="ratio-num">2.8490</span><span class="unit">:1</span></p>
-          <p class="note" id="ratio-detail">Foreground #999999 composited onto background #FFFFFF.</p>
+          <p class="ratio" id="ratio-out"><span id="ratio-num">6.0145</span><span class="unit">:1</span></p>
+          <p class="note" id="ratio-detail">Foreground #5A6470 on background #FFFFFF.</p>
 
           <div class="gauge">
             <div class="gauge-track" id="gauge-track" role="img" aria-describedby="gauge-alt">
-              <div class="gauge-fill" id="gauge-fill" style="width:36%"></div>
+              <div class="gauge-fill" id="gauge-fill" style="width:58.9%"></div>
               <div class="gauge-tick" style="left:36.11%"></div>
               <div class="gauge-tick" style="left:49.39%"></div>
               <div class="gauge-tick" style="left:63.90%"></div>
-              <div class="gauge-marker" id="gauge-marker" style="left:36%"></div>
+              <div class="gauge-marker" id="gauge-marker" style="left:58.9%"></div>
             </div>
             <div class="gauge-scale" aria-hidden="true">
               <span style="left:0%">1:1</span>
@@ -721,8 +745,8 @@ footer p { max-width: 46rem; }
 
           <div class="sample" id="sample-box">
             <p id="sample-text">Sample text in the chosen colours at the chosen size and weight.
-              Judge the number, not this preview, because your display and ambient light change what
-              you see here.</p>
+              Your screen, its brightness and the light in the room all change how this looks, so
+              the measured number above is the thing to go by.</p>
           </div>
 
           <div aria-live="polite" id="live" class="hint" style="margin-top:0.8rem"></div>
@@ -1034,55 +1058,94 @@ ALL CHECKS PASSED</code></pre>
 
       <p>A tool whose own site fails its own audit is the easiest criticism there is, so this page
         was served over loopback HTTP and swept by the auditor in this repository, in both colour
-        schemes and under reduced motion. Command and pasted output:</p>
+        schemes and under reduced motion. The server binds to port 0 so the operating system picks
+        a free port, because a stale server already holding a fixed port serves a different
+        directory and the check then passes against the wrong file. The bytes coming back over HTTP
+        were compared with <code>docs/index.html</code> before the audit was trusted.</p>
+
+      <h3>First run</h3>
       <div class="scroll-x">
-<pre><code>python3 -m http.server 0 --directory docs        # bound to 127.0.0.1:39089
-node bin/a11y-sweep.mjs http://127.0.0.1:39089/index.html
+<pre><code>python3 -m http.server 0 --bind 127.0.0.1 --directory docs   # picked 127.0.0.1:44869
+curl -s -o served.html http://127.0.0.1:44869/index.html
+cmp docs/index.html served.html                              # identical
+node bin/a11y-sweep.mjs http://127.0.0.1:44869/index.html
 
 a11y-sweep: 1 target(s), level AA, themes light/dark
-  target 127.0.0.1  http://127.0.0.1:39089/index.html
-  fail 0  warn 0  incomplete 0  pass 168  runner-errors 0
-exit 0</code></pre>
+  target 127.0.0.1:44869/index.html  http://127.0.0.1:44869/index.html
+  fail 6  warn 0  incomplete 68  pass 1008  runner-errors 0
+  [150] landmarks 1.3.1 body &gt; a.skip
+        Wrap it in &lt;main&gt; (or a labelled &lt;section&gt;).
+  [119] axe:color-contrast 1.4.3 #sample-text
+        Element has insufficient color contrast of 2.84 (foreground #999999,
+        background #ffffff, font size 12.0pt)
+  [105] contrast 1.4.3 #sample-text
+        Change the text colour from #999999 to #767676 (4.54:1).
+exit 1</code></pre>
       </div>
 
-      <p>168 positive determinations, no failures, no warnings and nothing left
-        <code>incomplete</code>. The <code>incomplete</code> count matters as much as the failure
-        count, because a page whose contrast could not be measured is unverified rather than
-        passing.</p>
+      <p>Three distinct defects, each reported once per colour scheme, which is where the count of
+        six comes from. The 68 incompletes were all the same thing repeated. All three are described
+        below with the change that closed them.</p>
 
-      <h3>What the audit found on the first pass, and what changed</h3>
-      <p>The first sweep of this page failed. Both defects were real and both are fixed above.</p>
       <div class="scroll-x">
         <table>
-          <caption>Findings on the first run of the auditor against this page</caption>
+          <caption>What the first run found, and what changed</caption>
           <thead>
             <tr><th scope="col">Finding</th><th scope="col">Cause</th><th scope="col">Fix</th></tr>
           </thead>
           <tbody>
             <tr>
-              <td><code>non-text-contrast</code> 1.4.11, 2 controls, both colour inputs</td>
-              <td>The colour picker inputs rendered a 2px inset border in Chromium's own colours, and
-                the measured boundary came in below 3:1 against the panel behind them.</td>
-              <td>Explicit 1px <code>--edge-strong</code> border on
-                <code>input[type=color]</code>, measured at 4.03:1 or better against every surface
-                it sits on, in both themes.</td>
+              <td><code>landmarks</code> 1.3.1, <code>body &gt; a.skip</code></td>
+              <td>The skip link sat directly on <code>body</code>, outside every landmark, so
+                landmark navigation skipped the one control whose whole job is to help someone skip
+                ahead.</td>
+              <td>Moved inside <code>&lt;header class="masthead"&gt;</code>, which is a banner
+                landmark. It is absolutely positioned against the initial containing block, so it
+                still appears in the top left corner when focused.</td>
             </tr>
             <tr>
-              <td><code>focus-appearance</code> 2.4.11, the skip link</td>
-              <td>The skip link was positioned off screen with a transparent backdrop, so the
-                indicator had nothing measurable behind it and came back
-                <code>incomplete</code>.</td>
-              <td>The link now carries an opaque <code>--surface</code> background and a 2px border
-                at all times, so its focus ring is measured against a real colour.</td>
+              <td><code>axe:color-contrast</code> 1.4.3, 68 incomplete, every verdict mark</td>
+              <td>Each PASS and FAIL chip carried its tick or cross in a text node. axe returns
+                <code>incomplete</code> for a text node whose content is only non-text characters,
+                so every chip on the page came back undecided.</td>
+              <td>The glyph is now CSS <code>content</code> on <code>.mark::before</code>, keyed off
+                the verdict class. It is painted exactly as before and it is no longer a text node,
+                so there is nothing left for axe to be unsure about.</td>
+            </tr>
+            <tr>
+              <td><code>contrast</code> 1.4.3 and <code>axe:color-contrast</code>,
+                <code>#sample-text</code></td>
+              <td>The demo started on <code>#999999</code> on white, so the live preview rendered
+                real text at 2.84:1 in the loaded state of the page.</td>
+              <td>The demo now starts on <code>#5A6470</code> on white at 6.01:1, which passes AA
+                and misses AAA, so the comparison between the two searches is still live on load. A
+                button loads the <code>#999999</code> case on demand.</td>
             </tr>
           </tbody>
         </table>
       </div>
 
-      <p class="note">Both counts above come from the same command, run before and after the fixes.
-        The audit covers the loaded state of the page only, so it says nothing about the demo's
-        behaviour after you change an input. That limitation applies to this page exactly as it
-        applies to any other.</p>
+      <h3>Second run, after those three changes</h3>
+      <div class="scroll-x">
+<pre><code>node bin/a11y-sweep.mjs http://127.0.0.1:44869/index.html
+
+a11y-sweep: 1 target(s), level AA, themes light/dark
+  target 127.0.0.1:44869/index.html  http://127.0.0.1:44869/index.html
+  fail 0  warn 0  incomplete 0  pass 1018  runner-errors 0
+exit 0</code></pre>
+      </div>
+
+      <p>1018 positive determinations across both colour schemes and the reduced-motion pass, no
+        failures, no warnings and nothing left <code>incomplete</code>. The
+        <code>incomplete</code> count matters as much as the failure count, because a page whose
+        contrast could not be measured is unverified rather than passing, and 68 of them is what the
+        first run actually looked like.</p>
+
+      <p class="note">Be clear about the shape of that pass. The auditor sees the loaded state of
+        this page and nothing else. Press the example button in section 02 and the preview will
+        render <code>#999999</code> on white at 2.84:1, which is a genuine contrast failure that
+        this audit will never see, because it is created after load. That is limitation two in
+        section 07, happening on this page rather than in the abstract.</p>
     </section>
 
     <section id="limits" aria-labelledby="h-limits">
@@ -1138,7 +1201,7 @@ exit 0</code></pre>
             approximate otherwise. The area and thickness requirements are not implemented.</dd>
         </div>
         <div>
-          <dt>Reduced motion is inferred, not watched</dt>
+          <dt>Reduced motion is only inferred</dt>
           <dd style="font-family:var(--sans)">The check reads computed <code>animation-name</code>
             and <code>animation-duration</code> under <code>reduce</code> and counts
             <code>requestAnimationFrame</code> calls. Motion from canvas drawing, WebGL, video, an
@@ -1397,17 +1460,16 @@ exit 0</code></pre>
     return n.toFixed(places == null ? 4 : places);
   }
 
-  /** Verdict cell: text label, a glyph, and a shape. Never colour alone. */
+  /** Verdict cell: text label, a glyph, and a shape. Never colour alone.
+      The glyph comes from CSS content on .mark::before, keyed off the is-pass,
+      is-fail or is-warn class. It is not put in a text node here, because a text
+      node holding only a tick makes axe report the cell as incomplete. */
   function verdict(kind, label) {
-    var glyph = kind === 'pass' ? '✓' : kind === 'warn' ? '!' : '✗';
     var span = document.createElement('span');
     span.className = 'verdict is-' + kind;
     var mark = document.createElement('span');
     mark.className = 'mark';
     mark.setAttribute('aria-hidden', 'true');
-    var inner = document.createElement('span');
-    inner.textContent = glyph;
-    mark.appendChild(inner);
     span.appendChild(mark);
     span.appendChild(document.createTextNode(label));
     return span;
@@ -1470,12 +1532,6 @@ exit 0</code></pre>
     { name: '1.4.6 AAA, large text', value: 4.5 },
     { name: '1.4.11 AA, control boundaries and graphics', value: 3 }
   ];
-
-  function readColorField(hexInput, swatchInput) {
-    var parsed = parseColor(hexInput.value);
-    if (parsed) return parsed;
-    return null;
-  }
 
   function update(source) {
     var fgRaw = parseColor($('fg-hex').value);
@@ -1633,6 +1689,15 @@ exit 0</code></pre>
     $('bg-hex').value = f;
     update('swap');
     $('live').textContent = 'Swapped. Foreground is now ' + $('fg-hex').value + '.';
+  });
+  $('load-999').addEventListener('click', function () {
+    $('fg-hex').value = '#999999';
+    $('bg-hex').value = '#FFFFFF';
+    $('font-size').value = '16';
+    $('font-weight').value = '400';
+    update('example');
+    $('live').textContent = 'Loaded #999999 on #FFFFFF, the failing pair from section 01. '
+      + 'The preview now shows text below 4.5 to 1.';
   });
   $('demo-form').addEventListener('submit', function (e) { e.preventDefault(); });
 
