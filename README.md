@@ -1,5 +1,10 @@
 # a11y-sweep
 
+Live page: <https://jesserweigel.github.io/a11y-sweep/>, built from `docs/`. It runs this project's
+contrast maths in your browser, so you can check a suggested fix yourself instead of taking the
+report's word for it. That page is audited by this repository's own auditor, and the result is
+under [Auditing its own page](#auditing-its-own-page).
+
 An accessibility audit you can point at any set of URLs or local HTML files. It runs axe-core in a
 real Chromium, adds its own WCAG colour contrast, keyboard focus and reduced-motion checks, loads
 every page twice (light scheme and dark scheme), and prints one prioritised report where each
@@ -200,7 +205,7 @@ clean
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 33503.444855
+ℹ duration_ms 28434.305218
 
 == end to end: the clean fixture must exit 0
 a11y-sweep: 1 target(s), level AA, themes light/dark
@@ -213,6 +218,12 @@ exit 1 as required
 
 == end to end: the report must name enough distinct rules to be real
 53 violation groups, 14 own rules, 13 axe rules
+
+== the published docs page
+self-contained: no external src, link, url(), @import, iframe or remote script
+themes: media query plus both data-theme overrides, and a reduced-motion block
+palette: all 11 measured custom properties defined
+demo: 15 ported functions defined and the three load-time routines called
 
 == end to end: a target that cannot be loaded must exit 2, not 0
 exit 2 as required
@@ -249,6 +260,92 @@ Four deliberate breakages, each applied to working code, verify run, then revert
 
 After restoring, all three touched files were byte-compared against their pre-attack copies and
 verify was re-run to exit 0.
+
+The docs step was attacked the same way, on `docs/index.html`, after it was added:
+
+| Breakage | verify exit | What caught it |
+|---|---|---|
+| `<script src="https://cdn.example.com/thing.js">` added | 1 | the self-contained check on `src` |
+| A remote stylesheet added through `<link>` | 1 | the self-contained check on `<link href>` |
+| `background-image: url(https://img.example.com/bg.png)` added | 1 | the self-contained check on CSS `url()` |
+| `:root[data-theme="light"]` block deleted | 1 | the both-directions theme check |
+| `@media (prefers-color-scheme: dark)` renamed | 1 | the theme check |
+| `--edge-strong` renamed | 1 | the palette token check |
+| `docs/index.html` deleted | 1 | the existence check |
+| `nearestPassing` renamed to `nearestPassingXX` | **0 at first** | nothing. A bare substring grep still matched. The check now requires `function nearestPassing(` and the retried attack exits 1 |
+| `runSelfChecks();` commented out | **0 at first** | nothing. `// runSelfChecks();` still contains the substring. The check is now anchored to the start of the line and the retried attack exits 1 |
+| `composite()` deleted from the page | 1 | the ported-function check |
+| `@import` with a quoted URL added | 1 | the import check |
+| `@import url(...)` added | 1 | the CSS `url()` check reached it first |
+| A protocol-relative `url("//cdn...")` added | 1 | the CSS `url()` check |
+| An `iframe` added | 1 | the `src` check reached it first |
+
+Two of those fourteen got through on the first attempt, which is the reason for attacking a check
+instead of reading it. `docs/index.html` was byte-compared against its pre-attack copy after every
+run.
+
+The check also failed twice on the unmodified page, which is the same problem from the other side.
+`docs/index.html` quotes verify's own output, and that output lists the things the check forbids, so
+a plain search for `@import` matched the word inside the quoted transcript and a plain search for
+`url()` matched the row of the mutation table describing the check. Both patterns now match the real
+construct rather than its name: `@import` followed by a string or a `url(`, and `url()` with
+something between the brackets.
+
+## Auditing its own page
+
+`docs/index.html` is served over loopback HTTP on an operating-system-assigned port, the bytes
+coming back are compared with the file on disk, and then the auditor is pointed at it. Binding to
+port 0 matters: a stale server already holding a fixed port serves a different directory, and the
+check then passes against the wrong file.
+
+```
+python3 -m http.server 0 --bind 127.0.0.1 --directory docs   # picked 127.0.0.1:44869
+curl -s -o served.html http://127.0.0.1:44869/index.html
+cmp docs/index.html served.html                              # identical
+node bin/a11y-sweep.mjs http://127.0.0.1:44869/index.html
+```
+
+The first run failed:
+
+```
+a11y-sweep: 1 target(s), level AA, themes light/dark
+  target 127.0.0.1:44869/index.html  http://127.0.0.1:44869/index.html
+  fail 6  warn 0  incomplete 68  pass 1008  runner-errors 0
+  [150] landmarks 1.3.1 body > a.skip
+  [119] axe:color-contrast 1.4.3 #sample-text
+  [105] contrast 1.4.3 #sample-text
+exit 1
+```
+
+Three distinct defects, each reported once per colour scheme:
+
+1. The skip link sat directly on `body`, outside every landmark. It is now inside the banner
+   header.
+2. Every PASS and FAIL chip carried its tick or cross in a text node, and axe returns `incomplete`
+   for a text node whose content is only non-text characters. That is where all 68 incompletes came
+   from. The glyph is now CSS `content` on `.mark::before`.
+3. The contrast demo started on `#999999` on white, so the live preview really did render text at
+   2.84:1 in the loaded state. It now starts on `#5A6470` on white at 6.01:1, which still lets the
+   pre-fix and post-fix searches be compared at the 7:1 target on load, with a button that loads the
+   `#999999` case on demand.
+
+After those three changes:
+
+```
+a11y-sweep: 1 target(s), level AA, themes light/dark
+  target 127.0.0.1:44869/index.html  http://127.0.0.1:44869/index.html
+  fail 0  warn 0  incomplete 0  pass 1208  runner-errors 0
+exit 0
+```
+
+Note what that does and does not cover. The auditor sees the loaded state, so pressing the example
+button on the live page produces a genuine 2.84:1 contrast failure the audit will never see. That is
+the "only the loaded state is audited" limitation below, happening on this project's own page.
+
+Chromium measurements of the same page, driven separately through `playwright-core`, found three
+more defects that the audit does not look for: the document scrolled sideways to 742px at a 390px
+viewport, the FAIL glyph `U+2717` rendered as a tofu box in the default font stack, and a missing
+favicon logged a console error. All three are fixed.
 
 ## Bugs found and fixed
 

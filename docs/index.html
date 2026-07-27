@@ -1026,7 +1026,7 @@ clean
 &#8505; cancelled 0
 &#8505; skipped 0
 &#8505; todo 0
-&#8505; duration_ms 33503.444855
+&#8505; duration_ms 28434.305218
 
 == end to end: the clean fixture must exit 0
 a11y-sweep: 1 target(s), level AA, themes light/dark
@@ -1039,6 +1039,12 @@ exit 1 as required
 
 == end to end: the report must name enough distinct rules to be real
 53 violation groups, 14 own rules, 13 axe rules
+
+== the published docs page
+self-contained: no external src, link, url(), @import, iframe or remote script
+themes: media query plus both data-theme overrides, and a reduced-motion block
+palette: all 11 measured custom properties defined
+demo: 15 ported functions defined and the three load-time routines called
 
 == end to end: a target that cannot be loaded must exit 2, not 0
 exit 2 as required
@@ -1072,6 +1078,50 @@ ALL CHECKS PASSED</code></pre>
           </tbody>
         </table>
       </div>
+
+      <h3>The check on this page was attacked too, and two attacks got through</h3>
+      <p>Verify grew a step that guards this page: it must exist, it must reference nothing from
+        another host, it must define both colour schemes in both directions, it must define every
+        palette token the measurement table reads back, and it must still contain the ported
+        functions and call them on load. Ten breakages were applied to
+        <code>docs/index.html</code> one at a time, verify was run, and the file was byte-compared
+        against its pre-attack copy afterwards.</p>
+      <div class="scroll-x">
+        <table>
+          <caption>Mutation attacks on the docs step</caption>
+          <thead>
+            <tr><th scope="col">Breakage</th><th scope="col" class="num">verify exit</th><th scope="col">What caught it</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>A remote <code>&lt;script src&gt;</code> added</td><td class="num">1</td><td>the self-contained check on <code>src</code></td></tr>
+            <tr><td>A remote stylesheet added through <code>&lt;link&gt;</code></td><td class="num">1</td><td>the self-contained check on <code>&lt;link href&gt;</code></td></tr>
+            <tr><td>A remote <code>background-image: url()</code> added</td><td class="num">1</td><td>the self-contained check on CSS <code>url()</code></td></tr>
+            <tr><td><code>:root[data-theme="light"]</code> deleted</td><td class="num">1</td><td>the both-directions theme check</td></tr>
+            <tr><td><code>@media (prefers-color-scheme: dark)</code> renamed</td><td class="num">1</td><td>the theme check</td></tr>
+            <tr><td><code>--edge-strong</code> renamed</td><td class="num">1</td><td>the palette token check</td></tr>
+            <tr><td>The page deleted</td><td class="num">1</td><td>the existence check</td></tr>
+            <tr><td><code>composite()</code> deleted from the page</td><td class="num">1</td><td>the ported-function check</td></tr>
+            <tr><td><code>nearestPassing</code> renamed to <code>nearestPassingXX</code></td><td class="num">0, then 1</td><td>Nothing, first time. A substring grep for the name still matched the renamed function. The check now looks for <code>function nearestPassing(</code></td></tr>
+            <tr><td><code>runSelfChecks();</code> commented out</td><td class="num">0, then 1</td><td>Nothing, first time. <code>// runSelfChecks();</code> still contains the substring. The check is now anchored to the start of the line</td></tr>
+            <tr><td><code>@import</code> with a quoted URL added</td><td class="num">1</td><td>the import check</td></tr>
+            <tr><td>An <code>@import</code> pointing at a remote stylesheet through <code>url</code> added</td><td class="num">1</td><td>the CSS <code>url()</code> check reached it first</td></tr>
+            <tr><td>A protocol-relative reference, host <code>//cdn.example.com</code>, added inside a CSS <code>url</code></td><td class="num">1</td><td>the CSS <code>url()</code> check</td></tr>
+            <tr><td>An <code>iframe</code> added</td><td class="num">1</td><td>the <code>src</code> check reached it first</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Two of those fourteen got through on the first attempt. That is the argument for attacking
+        a check rather than reading it: both of those greps looked correct, and both would have gone
+        on reporting a green page while the demo was gone.</p>
+      <p>The check also failed twice on the honest page, which is the mirror image of the same
+        problem. This section quotes verify's own output, and that output lists the things the check
+        forbids, so a plain search for <code>@import</code> found the word in the transcript above
+        and a plain search for a CSS <code>url</code> reference found the row of the table you are
+        reading. Both patterns now match the real construct instead of the name of it:
+        <code>@import</code> followed by a string or an opening <code>url(</code>, and a
+        <code>url</code> reference with something between its brackets. The rows above are worded
+        to describe those constructs rather than to spell them out, which is the price of
+        documenting a text search inside the file it searches.</p>
     </section>
 
     <section id="selfaudit" aria-labelledby="h-selfaudit">
@@ -1109,7 +1159,8 @@ exit 1</code></pre>
 
       <p>Three distinct defects, each reported once per colour scheme, which is where the count of
         six comes from. The 68 incompletes were all the same thing repeated. All three are described
-        below with the change that closed them.</p>
+        below with the change that closed them. The two pass counts are not directly comparable,
+        because writing this section added elements to the page for the auditor to check.</p>
 
       <div class="scroll-x">
         <table>
@@ -1155,11 +1206,11 @@ exit 1</code></pre>
 
 a11y-sweep: 1 target(s), level AA, themes light/dark
   target 127.0.0.1:44869/index.html  http://127.0.0.1:44869/index.html
-  fail 0  warn 0  incomplete 0  pass 1018  runner-errors 0
+  fail 0  warn 0  incomplete 0  pass 1208  runner-errors 0
 exit 0</code></pre>
       </div>
 
-      <p>1018 positive determinations across both colour schemes and the reduced-motion pass, no
+      <p>1208 positive determinations across both colour schemes and the reduced-motion pass, no
         failures, no warnings and nothing left <code>incomplete</code>. The
         <code>incomplete</code> count matters as much as the failure count, because a page whose
         contrast could not be measured is unverified rather than passing, and 68 of them is what the

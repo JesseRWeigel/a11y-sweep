@@ -90,6 +90,67 @@ console.log(`${fails.length} violation groups, ${own.length} own rules, ${axe.le
 '
 rm -f /tmp/a11y-sweep-verify.json
 
+step "the published docs page"
+# docs/index.html is the GitHub Pages site. It has to stay self-contained, because a CDN
+# reference would make the page depend on a third party staying up, and it has to keep defining
+# both colour schemes in both directions, because the media query alone leaves the manual theme
+# buttons with nothing to switch.
+DOC=docs/index.html
+[ -f "$DOC" ] || die "$DOC is missing"
+
+# Self-contained. Look for any src, href or url() pointing off-box. Anchors to github.com and
+# example.com are prose links, not assets, so match the attribute rather than the bare string.
+if grep -nEo '(src|srcset)[[:space:]]*=[[:space:]]*"[^"]*"' "$DOC" | grep -Ev '"data:' ; then
+  die "$DOC references an external resource through src"
+fi
+if grep -nEo '<link[^>]+href[[:space:]]*=[[:space:]]*"[^"]*"' "$DOC" | grep -Ev 'href[[:space:]]*=[[:space:]]*"data:' ; then
+  die "$DOC pulls in an external stylesheet, font or icon through <link>"
+fi
+# An empty url() is allowed because the page's own prose names the check it is describing, and
+# url() with nothing in it fetches nothing. A url() with anything in it that is not a fragment or
+# a data URI is a real reference and fails.
+if grep -nEo 'url\([^)]*\)' "$DOC" | grep -Ev 'url\((#|"?data:|\))' ; then
+  die "$DOC references an external resource through a CSS url()"
+fi
+# @import has to be the real at-rule, which CSS requires to be followed by a string or url().
+# A bare "@import" also appears in the verify transcript this page quotes, where it is the name of
+# a thing being forbidden rather than an instance of it.
+if grep -nEi "@import[[:space:]]*(\"|'|url\()|<iframe|<script[^>]+src=" "$DOC" ; then
+  die "$DOC imports something from outside the file"
+fi
+echo "self-contained: no external src, link, url(), @import, iframe or remote script"
+
+# Both themes, in both directions.
+grep -q '@media (prefers-color-scheme: dark)' "$DOC" || die "$DOC has no prefers-color-scheme: dark block"
+grep -q ':root\[data-theme="dark"\]'  "$DOC" || die "$DOC has no :root[data-theme=\"dark\"] override"
+grep -q ':root\[data-theme="light"\]' "$DOC" || die "$DOC has no :root[data-theme=\"light\"] override"
+grep -q 'prefers-reduced-motion' "$DOC" || die "$DOC does not respond to prefers-reduced-motion"
+echo "themes: media query plus both data-theme overrides, and a reduced-motion block"
+
+# The palette has to be custom properties, otherwise the page cannot read its own colours back
+# and measure them. Require every token the in-page measurement table names.
+for TOKEN in --bg --surface --panel --ink --muted --accent --ok --bad --warn --edge-strong --focus; do
+  grep -q -- "$TOKEN:" "$DOC" || die "$DOC does not define the $TOKEN custom property"
+done
+echo "palette: all 11 measured custom properties defined"
+
+# The page must actually carry the ported maths and the self-checks, not just describe them.
+# Match the definition, not the bare name. A plain substring grep for "nearestPassing" survived
+# renaming the function to nearestPassingXX, which is exactly the mutation this is here to catch.
+for SYM in parseColor hslToRgb rgbToHsl channelToLinear relativeLuminance composite \
+           contrastRatio isLargeText requiredRatio toHex quantize \
+           nearestPassing nearestPassingFloatSearch runSelfChecks renderPalette; do
+  grep -qE "function[[:space:]]+$SYM\(" "$DOC" \
+    || die "$DOC no longer defines function $SYM(), so the in-page demo is not the real algorithm"
+done
+# And they have to be wired up. Anchor each call to the start of its line, because a substring
+# match is satisfied by "// runSelfChecks();", which is the mutation that got through first time.
+for CALL in 'runSelfChecks\(\);' 'renderPalette\(\);' "update\('init'\);"; do
+  grep -qE "^[[:space:]]*$CALL" "$DOC" \
+    || die "$DOC has no live call to ${CALL//\\/}, so the demo does not run on load"
+done
+echo "demo: 15 ported functions defined and the three load-time routines called"
+
 step "end to end: a target that cannot be loaded must exit 2, not 0"
 set +e
 node bin/a11y-sweep.mjs http://127.0.0.1:1/ --themes light --quiet >/dev/null 2>&1
