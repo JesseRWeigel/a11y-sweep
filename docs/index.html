@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>a11y-sweep, a Playwright accessibility auditor with checkable contrast fixes</title>
+<!-- An empty data URI, so the browser does not go looking for /favicon.ico and log a
+     404 in the console. The page fetches nothing from anywhere. -->
+<link rel="icon" href="data:,">
 <meta name="description" content="a11y-sweep runs axe-core plus its own WCAG colour, focus and reduced-motion checks in a real Chromium, in both colour schemes. This page includes a live port of its contrast maths.">
 <style>
 /* ---------------------------------------------------------------------------
@@ -329,7 +332,10 @@ td.num, th.num { font-family: var(--mono); white-space: nowrap; }
 .verdict.is-pass .mark::before { content: "\2713"; }
 .verdict.is-fail { color: var(--bad); }
 .verdict.is-fail .mark { border-radius: 0; }
-.verdict.is-fail .mark::before { content: "\2717"; }
+/* U+00D7, not U+2717 BALLOT X. The ballot X is missing from enough system font
+   stacks to render as a tofu box, and a verdict chip showing an unknown-glyph
+   box is worse than useless. The multiplication sign is in everything. */
+.verdict.is-fail .mark::before { content: "\00D7"; font-size: 1.25em; }
 .verdict.is-warn { color: var(--warn); }
 .verdict.is-warn .mark { border-radius: 0; transform: rotate(45deg); }
 .verdict.is-warn .mark::before { content: "!"; transform: rotate(-45deg); }
@@ -341,6 +347,12 @@ td.num, th.num { font-family: var(--mono); white-space: nowrap; }
   gap: 1.2rem;
   align-items: start;
 }
+/* A 1fr track is minmax(auto, 1fr), and the auto floor is the item's min-content
+   width. Without this the two items refused to go below 724px and the whole
+   document scrolled sideways at 390px, measured at 742px against a 390px
+   viewport. The scroll-x containers inside cannot help while their grid item is
+   the thing that will not shrink. */
+.demo > * { min-width: 0; }
 @media (min-width: 56rem) {
   .demo { grid-template-columns: 20rem 1fr; }
 }
@@ -349,6 +361,9 @@ fieldset {
   background: var(--surface);
   padding: 0.9rem 1rem 1.1rem;
   margin: 0;
+  /* The UA stylesheet sets min-inline-size: min-content on fieldset, which is
+     the other half of the same overflow. */
+  min-inline-size: 0;
 }
 legend {
   font-family: var(--mono);
@@ -414,8 +429,13 @@ button.action:hover { box-shadow: inset 0 0 0 2px var(--edge-strong); }
 }
 .ratio .unit { font-size: 0.35em; color: var(--muted); letter-spacing: 0; }
 
-/* Gauge. Log scale from 1:1 to 21:1 so the three thresholds are legible. */
-.gauge { margin: 1.1rem 0 0.4rem; }
+/* Gauge. Log scale from 1:1 to 21:1 so the three thresholds are legible.
+   overflow-x: clip rather than hidden, because the marker is deliberately taller
+   than the track and hidden would turn this into a scroll container and cut the
+   marker off top and bottom. clip trims only the horizontal side, where a marker
+   sitting at 21:1 would otherwise poke a couple of pixels past the track and
+   drag the whole document sideways. */
+.gauge { margin: 1.1rem 0 0.4rem; overflow-x: clip; overflow-y: visible; }
 .gauge-track {
   position: relative;
   height: 1.5rem;
@@ -447,6 +467,10 @@ button.action:hover { box-shadow: inset 0 0 0 2px var(--edge-strong); }
   margin-top: 0.5rem;
 }
 .gauge-scale span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+/* The end labels sit on the track ends, so centring them would push half of each
+   one outside the container. */
+.gauge-scale span:first-child { transform: none; }
+.gauge-scale span:last-child { transform: translateX(-100%); }
 
 .sample {
   margin: 1.1rem 0 0;
