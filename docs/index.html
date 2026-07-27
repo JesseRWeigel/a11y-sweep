@@ -1,0 +1,1799 @@
+<!DOCTYPE html>
+<html lang="en" data-theme-default="system">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>a11y-sweep, a Playwright accessibility auditor with checkable contrast fixes</title>
+<meta name="description" content="a11y-sweep runs axe-core plus its own WCAG colour, focus and reduced-motion checks in a real Chromium, in both colour schemes. This page includes a live port of its contrast maths.">
+<style>
+/* ---------------------------------------------------------------------------
+   Palette. Every colour here is a plain hex literal so the page can read it
+   back with getComputedStyle and measure its own contrast with the ported
+   WCAG function further down. Light values first, then the dark override in
+   the media query, then both attribute overrides so a manual choice wins in
+   either direction.
+   --------------------------------------------------------------------------- */
+:root {
+  color-scheme: light dark;
+
+  --bg: #EDF1F4;
+  --surface: #FFFFFF;
+  --panel: #E3E9ED;
+  --ink: #131A21;
+  --muted: #4C5C69;
+  --accent: #0B5A8A;
+  --ok: #17632F;
+  --bad: #9B1C13;
+  --warn: #6B4A00;
+  --edge: #B9C5CE;
+  --edge-strong: #5E7382;
+  --focus: #0B5A8A;
+
+  --measure: 42rem;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0E141A;
+    --surface: #161E25;
+    --panel: #1D262E;
+    --ink: #E7EDF2;
+    --muted: #A3B4C1;
+    --accent: #7FC2F2;
+    --ok: #74D08D;
+    --bad: #FF9B90;
+    --warn: #E3B457;
+    --edge: #2C3A45;
+    --edge-strong: #7C8D9A;
+    --focus: #7FC2F2;
+  }
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #EDF1F4;
+  --surface: #FFFFFF;
+  --panel: #E3E9ED;
+  --ink: #131A21;
+  --muted: #4C5C69;
+  --accent: #0B5A8A;
+  --ok: #17632F;
+  --bad: #9B1C13;
+  --warn: #6B4A00;
+  --edge: #B9C5CE;
+  --edge-strong: #5E7382;
+  --focus: #0B5A8A;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0E141A;
+  --surface: #161E25;
+  --panel: #1D262E;
+  --ink: #E7EDF2;
+  --muted: #A3B4C1;
+  --accent: #7FC2F2;
+  --ok: #74D08D;
+  --bad: #FF9B90;
+  --warn: #E3B457;
+  --edge: #2C3A45;
+  --edge-strong: #7C8D9A;
+  --focus: #7FC2F2;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 1rem;
+  line-height: 1.6;
+  overflow-wrap: break-word;
+}
+
+/* Focus. One rule, used everywhere, thick enough and offset enough that the
+   project's own 2.4.7 walk records an outline rather than a weak change. */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.skip {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 10;
+  background: var(--surface);
+  color: var(--accent);
+  padding: 0.6rem 1rem;
+  border: 2px solid var(--edge-strong);
+  font-weight: 600;
+}
+.skip:focus { left: 0.5rem; top: 0.5rem; }
+
+a { color: var(--accent); text-underline-offset: 0.2em; }
+a:hover { text-decoration-thickness: 2px; }
+
+.wrap {
+  width: 100%;
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: 0 1.1rem;
+}
+
+/* --- masthead ------------------------------------------------------------ */
+.masthead {
+  border-bottom: 1px solid var(--edge);
+  background: var(--surface);
+  padding: 2.2rem 0 1.6rem;
+}
+.eyebrow {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 0.7rem;
+}
+h1 {
+  font-family: var(--mono);
+  font-size: clamp(2rem, 8vw, 3.1rem);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  margin: 0 0 0.6rem;
+}
+.lede {
+  max-width: var(--measure);
+  font-size: clamp(1.02rem, 2.6vw, 1.18rem);
+  margin: 0 0 1.3rem;
+}
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  list-style: none;
+  margin: 0 0 1.2rem;
+  padding: 0;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+}
+.facts li {
+  border: 1px solid var(--edge-strong);
+  padding: 0.24rem 0.55rem;
+  color: var(--muted);
+}
+.facts li b { color: var(--ink); font-weight: 600; }
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.9rem 1.4rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.themegroup { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.themegroup > .glabel {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+.seg { display: flex; }
+.seg button {
+  font: inherit;
+  font-size: 0.86rem;
+  font-family: var(--mono);
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--edge-strong);
+  padding: 0.3rem 0.7rem;
+  cursor: pointer;
+}
+.seg button + button { border-left: none; }
+.seg button[aria-pressed="true"] {
+  background: var(--panel);
+  font-weight: 700;
+  box-shadow: inset 0 -3px 0 0 var(--accent);
+}
+.seg button[aria-pressed="true"]::before { content: "\2713\00a0"; }
+
+/* --- sections ------------------------------------------------------------ */
+main { padding: 0 0 3rem; }
+section { padding: 2.6rem 0 0; }
+.sechead {
+  display: flex;
+  align-items: baseline;
+  gap: 0.7rem;
+  border-top: 1px solid var(--edge);
+  padding-top: 0.9rem;
+  margin-bottom: 1rem;
+}
+.secnum {
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  color: var(--muted);
+  letter-spacing: 0.08em;
+  flex: none;
+  padding-top: 0.35rem;
+}
+h2 {
+  font-size: clamp(1.35rem, 4.4vw, 1.85rem);
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  margin: 0;
+}
+h3 {
+  font-size: 1.1rem;
+  margin: 1.9rem 0 0.5rem;
+  letter-spacing: -0.005em;
+}
+h4 {
+  font-size: 0.95rem;
+  margin: 1.2rem 0 0.4rem;
+  font-family: var(--mono);
+  letter-spacing: 0.01em;
+}
+p, ul, ol { max-width: var(--measure); }
+p { margin: 0 0 1rem; }
+li { margin-bottom: 0.4rem; }
+.note { color: var(--muted); font-size: 0.94rem; }
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-left: 4px solid var(--accent);
+  padding: 1.1rem 1.2rem;
+  margin: 0 0 1.4rem;
+}
+.card > :last-child { margin-bottom: 0; }
+.card p { max-width: 40rem; }
+
+code, kbd, samp { font-family: var(--mono); font-size: 0.92em; }
+p code, li code, td code, th code, dd code {
+  background: var(--panel);
+  padding: 0.05em 0.3em;
+  border: 1px solid var(--edge);
+}
+
+.scroll-x {
+  overflow-x: auto;
+  max-width: 100%;
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  margin: 0 0 1.4rem;
+}
+pre {
+  margin: 0;
+  padding: 0.9rem 1rem;
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--ink);
+  white-space: pre;
+}
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
+caption {
+  text-align: left;
+  padding: 0.7rem 1rem 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+th, td {
+  text-align: left;
+  padding: 0.5rem 0.8rem;
+  border-bottom: 1px solid var(--edge);
+  vertical-align: top;
+}
+th { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+tbody tr:last-child td { border-bottom: none; }
+td.num, th.num { font-family: var(--mono); white-space: nowrap; }
+
+/* --- verdict chips: text, glyph and shape, never colour alone ------------- */
+.verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+.verdict .mark {
+  display: inline-grid;
+  place-items: center;
+  width: 1.25em;
+  height: 1.25em;
+  border: 2px solid currentColor;
+  font-size: 0.8em;
+  line-height: 1;
+}
+.verdict.is-pass { color: var(--ok); }
+.verdict.is-pass .mark { border-radius: 50%; }
+.verdict.is-fail { color: var(--bad); }
+.verdict.is-fail .mark { border-radius: 0; }
+.verdict.is-warn { color: var(--warn); }
+.verdict.is-warn .mark { border-radius: 0; transform: rotate(45deg); }
+.verdict.is-warn .mark > span { transform: rotate(-45deg); }
+
+/* --- the demo ------------------------------------------------------------ */
+.demo {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.2rem;
+  align-items: start;
+}
+@media (min-width: 56rem) {
+  .demo { grid-template-columns: 20rem 1fr; }
+}
+fieldset {
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  padding: 0.9rem 1rem 1.1rem;
+  margin: 0;
+}
+legend {
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  padding: 0 0.35rem;
+}
+.field { margin-bottom: 0.9rem; }
+.field:last-child { margin-bottom: 0; }
+.field label {
+  display: block;
+  font-size: 0.86rem;
+  font-weight: 600;
+  margin-bottom: 0.3rem;
+}
+.pair { display: flex; gap: 0.5rem; align-items: stretch; }
+input[type="text"], input[type="number"], select {
+  font: inherit;
+  font-family: var(--mono);
+  font-size: 0.9rem;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--edge-strong);
+  padding: 0.35rem 0.5rem;
+  min-width: 0;
+  width: 100%;
+}
+input[type="color"] {
+  width: 3.2rem;
+  height: 2.3rem;
+  flex: none;
+  padding: 2px;
+  background: var(--bg);
+  border: 1px solid var(--edge-strong);
+  cursor: pointer;
+}
+.hint { font-size: 0.8rem; color: var(--muted); margin: 0.25rem 0 0; }
+button.action {
+  font: inherit;
+  font-family: var(--mono);
+  font-size: 0.86rem;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--edge-strong);
+  padding: 0.4rem 0.8rem;
+  cursor: pointer;
+}
+button.action:hover { box-shadow: inset 0 0 0 2px var(--edge-strong); }
+
+.readout {
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  padding: 1rem 1.1rem 1.2rem;
+}
+.ratio {
+  font-family: var(--mono);
+  font-size: clamp(2.4rem, 10vw, 3.6rem);
+  line-height: 1;
+  letter-spacing: -0.03em;
+  margin: 0.1rem 0 0.1rem;
+}
+.ratio .unit { font-size: 0.35em; color: var(--muted); letter-spacing: 0; }
+
+/* Gauge. Log scale from 1:1 to 21:1 so the three thresholds are legible. */
+.gauge { margin: 1.1rem 0 0.4rem; }
+.gauge-track {
+  position: relative;
+  height: 1.5rem;
+  background: var(--panel);
+  border: 1px solid var(--edge-strong);
+}
+.gauge-fill { position: absolute; inset: 0 auto 0 0; background: var(--edge-strong); }
+.gauge-tick {
+  position: absolute;
+  top: -0.35rem;
+  bottom: -0.35rem;
+  width: 2px;
+  background: var(--ink);
+}
+.gauge-marker {
+  position: absolute;
+  top: -0.55rem;
+  bottom: -0.55rem;
+  width: 4px;
+  background: var(--ink);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.gauge-scale {
+  position: relative;
+  height: 1.4rem;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  color: var(--muted);
+  margin-top: 0.5rem;
+}
+.gauge-scale span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+
+.sample {
+  margin: 1.1rem 0 0;
+  padding: 1rem;
+  border: 1px dashed var(--edge-strong);
+}
+.sample p { margin: 0; max-width: none; }
+
+.swatch {
+  display: inline-block;
+  width: 1.1em;
+  height: 1.1em;
+  border: 1px solid var(--edge-strong);
+  vertical-align: -0.15em;
+  margin-right: 0.35em;
+}
+
+dl.kv { margin: 0; }
+dl.kv > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.7rem;
+  border-bottom: 1px solid var(--edge);
+  padding: 0.45rem 0;
+}
+dl.kv dt { font-size: 0.86rem; color: var(--muted); flex: 1 1 11rem; margin: 0; }
+dl.kv dd { margin: 0; font-family: var(--mono); font-size: 0.88rem; flex: 1 1 12rem; }
+
+.grid2 { display: grid; gap: 1.2rem; grid-template-columns: 1fr; }
+@media (min-width: 48rem) { .grid2 { grid-template-columns: 1fr 1fr; } }
+
+nav.toc ul {
+  list-style: none;
+  padding: 0;
+  margin: 1.2rem 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1.1rem;
+  font-family: var(--mono);
+  font-size: 0.84rem;
+  max-width: none;
+}
+nav.toc li { margin: 0; }
+
+footer {
+  border-top: 1px solid var(--edge);
+  background: var(--surface);
+  padding: 1.6rem 0 2.4rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+footer p { max-width: 46rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; scroll-behavior: auto !important; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to main content</a>
+
+<header class="masthead">
+  <div class="wrap">
+    <p class="eyebrow">Accessibility auditing, Playwright and axe-core, catalog task HLTH-046</p>
+    <h1>a11y-sweep</h1>
+    <p class="lede">An accessibility auditor you point at URLs or local HTML files. It runs axe-core
+      in a real Chromium, adds its own WCAG colour, keyboard focus and reduced-motion checks, loads
+      every page under both colour schemes and again under reduced motion, walks the document with
+      real Tab presses, and prints one prioritised report where each finding carries a selector, the
+      measured value, the threshold it missed and a concrete fix.</p>
+    <ul class="facts">
+      <li><b>154</b> tests</li>
+      <li><b>114</b> rules, 14 own plus 100 from axe</li>
+      <li><b>2</b> colour schemes per page</li>
+      <li>verify exit <b>0</b></li>
+      <li>Chromium only</li>
+      <li>MIT</li>
+    </ul>
+    <div class="toolbar">
+      <div class="themegroup">
+        <span class="glabel" id="theme-label">Colour theme</span>
+        <div class="seg" role="group" aria-labelledby="theme-label">
+          <button type="button" id="theme-system" aria-pressed="true">System</button>
+          <button type="button" id="theme-light" aria-pressed="false">Light</button>
+          <button type="button" id="theme-dark" aria-pressed="false">Dark</button>
+        </div>
+      </div>
+      <p style="margin:0"><a href="https://github.com/JesseRWeigel/a11y-sweep">Source code on GitHub</a></p>
+    </div>
+    <nav class="toc" aria-label="Sections of this page">
+      <ul>
+        <li><a href="#wrong-advice">The wrong fix advice</a></li>
+        <li><a href="#demo">Contrast demo</a></li>
+        <li><a href="#checks">What it checks</a></li>
+        <li><a href="#bugs">Two more bugs</a></li>
+        <li><a href="#verify">Verify output</a></li>
+        <li><a href="#selfaudit">This page, audited</a></li>
+        <li><a href="#limits">Limitations</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="wrap">
+
+    <section id="wrong-advice" aria-labelledby="h-wrong">
+      <div class="sechead">
+        <p class="secnum">01</p>
+        <h2 id="h-wrong">The tool was suggesting colours that failed the check they were suggested for</h2>
+      </div>
+
+      <div class="card">
+        <p>A contrast report is only worth reading if its suggested replacement colour actually
+          passes. <code>nearestPassing</code> ran its binary search on floating point RGB channels
+          and rounded the answer to a hex string afterwards. For <code>#999999</code> text on white
+          at a 4.5:1 target it returned <code>#777777</code>. That colour measures
+          <b>4.478:1</b>. Anyone who pasted the suggestion into a stylesheet would still have failed
+          the exact check they were trying to pass, and the report would have told them they were
+          done.</p>
+        <p>The search now runs on the quantised colour, the same 8-bit value the hex string can
+          express, so the number that gets printed is the number that was measured. For the same
+          input it returns <code>#767676</code> at 4.542:1. A test walks 126 foreground, background
+          and target combinations, takes the 119 that yield a suggestion, and re-parses every
+          suggested hex string to re-measure it rather than trusting the reported ratio.</p>
+      </div>
+
+      <div class="scroll-x">
+        <table>
+          <caption>Suggested fix for <code>#999999</code> text on a white background, target 4.5:1</caption>
+          <thead>
+            <tr><th scope="col">Search</th><th scope="col">Suggestion</th><th scope="col" class="num">Re-measured from the hex string</th><th scope="col">Verdict at 4.5:1</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Float RGB, rounded after the search</td>
+              <td class="num">#777777</td>
+              <td class="num">4.4781:1</td>
+              <td><span class="verdict is-fail"><span class="mark" aria-hidden="true"><span>&#10007;</span></span>FAIL</span></td>
+            </tr>
+            <tr>
+              <td>Quantised during the search</td>
+              <td class="num">#767676</td>
+              <td class="num">4.5422:1</td>
+              <td><span class="verdict is-pass"><span class="mark" aria-hidden="true"><span>&#10003;</span></span>PASS</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p>Both of those numbers are recomputed in your browser in the next section, by the same
+        source code the auditor runs.</p>
+    </section>
+
+    <section id="demo" aria-labelledby="h-demo">
+      <div class="sechead">
+        <p class="secnum">02</p>
+        <h2 id="h-demo">Run the contrast maths yourself</h2>
+      </div>
+
+      <p>The functions below were copied out of <code>lib/color.mjs</code> with only the
+        <code>export</code> keywords removed: <code>parseColor</code>,
+        <code>channelToLinear</code>, <code>relativeLuminance</code>, <code>composite</code>,
+        <code>contrastRatio</code>, <code>isLargeText</code>, <code>requiredRatio</code>,
+        <code>toHex</code>, <code>rgbToHsl</code>, <code>hslToRgb</code>,
+        <code>nearestPassing</code> and its <code>quantize</code> helper. The pre-fix float search
+        is reproduced separately so you can see the two disagree on real inputs.</p>
+
+      <noscript>
+        <div class="card"><p>This demo needs JavaScript. Everything else on the page is static
+          text, so the rest reads normally without it.</p></div>
+      </noscript>
+
+      <div class="demo">
+        <form id="demo-form" aria-label="Contrast inputs">
+          <fieldset>
+            <legend>Colours and text size</legend>
+
+            <div class="field">
+              <label for="fg-hex">Foreground colour</label>
+              <div class="pair">
+                <input type="color" id="fg-swatch" value="#999999" aria-label="Foreground colour picker">
+                <input type="text" id="fg-hex" value="#999999" spellcheck="false" autocomplete="off"
+                       inputmode="text" aria-describedby="fg-hint">
+              </div>
+              <p class="hint" id="fg-hint">Hex, <code>rgb()</code>, <code>hsl()</code> or a basic
+                colour name. The picker and the text box stay in step.</p>
+            </div>
+
+            <div class="field">
+              <label for="bg-hex">Background colour</label>
+              <div class="pair">
+                <input type="color" id="bg-swatch" value="#ffffff" aria-label="Background colour picker">
+                <input type="text" id="bg-hex" value="#ffffff" spellcheck="false" autocomplete="off"
+                       inputmode="text" aria-describedby="bg-hint">
+              </div>
+              <p class="hint" id="bg-hint">Must be opaque. Translucent input is composited onto
+                white before measuring, which is what the auditor does once it has resolved a page's
+                background stack.</p>
+            </div>
+
+            <div class="field">
+              <label for="font-size">Font size in CSS pixels</label>
+              <input type="number" id="font-size" value="16" min="6" max="96" step="0.5">
+              <p class="hint">WCAG counts 24px, or 18.6667px at weight 700 or more, as large text.</p>
+            </div>
+
+            <div class="field">
+              <label for="font-weight">Font weight</label>
+              <select id="font-weight">
+                <option value="400" selected>400, normal</option>
+                <option value="700">700, bold</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <button type="button" class="action" id="swap">Swap foreground and background</button>
+            </div>
+          </fieldset>
+        </form>
+
+        <div class="readout">
+          <h3 id="h-measured" style="margin-top:0">Measured contrast</h3>
+          <p class="ratio" id="ratio-out"><span id="ratio-num">2.8490</span><span class="unit">:1</span></p>
+          <p class="note" id="ratio-detail">Foreground #999999 composited onto background #FFFFFF.</p>
+
+          <div class="gauge">
+            <div class="gauge-track" id="gauge-track" role="img" aria-describedby="gauge-alt">
+              <div class="gauge-fill" id="gauge-fill" style="width:36%"></div>
+              <div class="gauge-tick" style="left:36.11%"></div>
+              <div class="gauge-tick" style="left:49.39%"></div>
+              <div class="gauge-tick" style="left:63.90%"></div>
+              <div class="gauge-marker" id="gauge-marker" style="left:36%"></div>
+            </div>
+            <div class="gauge-scale" aria-hidden="true">
+              <span style="left:0%">1:1</span>
+              <span style="left:36.11%">3</span>
+              <span style="left:49.39%">4.5</span>
+              <span style="left:63.90%">7</span>
+              <span style="left:100%">21:1</span>
+            </div>
+            <p class="hint" id="gauge-alt">A log scale from 1:1 to 21:1 with ticks at the three WCAG
+              thresholds. The exact ratio is printed above and every threshold is judged in the
+              table below, so the picture repeats information rather than carrying it.</p>
+          </div>
+
+          <div class="scroll-x">
+            <table>
+              <caption id="thresholds-caption">Every WCAG text threshold, judged against the measured ratio</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Success criterion</th>
+                  <th scope="col" class="num">Requires</th>
+                  <th scope="col">Result</th>
+                </tr>
+              </thead>
+              <tbody id="thresholds-body"></tbody>
+            </table>
+          </div>
+
+          <p class="note" id="applies-note"></p>
+
+          <h3>Suggested passing colour</h3>
+          <p class="note">Each suggestion is printed as a hex string, then that hex string is parsed
+            back and re-measured. The re-measured column is the honest one, because it is what a
+            stylesheet would actually render.</p>
+          <div class="scroll-x">
+            <table>
+              <caption>Output of <code>nearestPassing</code> for the current colours</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Target</th>
+                  <th scope="col">Suggested foreground</th>
+                  <th scope="col" class="num">Re-measured from hex</th>
+                  <th scope="col">Verdict</th>
+                  <th scope="col">Apply</th>
+                </tr>
+              </thead>
+              <tbody id="suggest-body"></tbody>
+            </table>
+          </div>
+
+          <div class="sample" id="sample-box">
+            <p id="sample-text">Sample text in the chosen colours at the chosen size and weight.
+              Judge the number, not this preview, because your display and ambient light change what
+              you see here.</p>
+          </div>
+
+          <div aria-live="polite" id="live" class="hint" style="margin-top:0.8rem"></div>
+        </div>
+      </div>
+
+      <h3 id="h-oldbug">The pre-fix search, on your current inputs</h3>
+      <p>This runs the old float-channel search and rounds at the end, exactly as the shipped bug
+        did, then re-measures its output from the hex form. When the two searches disagree, the old
+        one is the one that lands below the target.</p>
+      <div class="scroll-x">
+        <table>
+          <caption>Quantised search compared with the pre-fix float search</caption>
+          <thead>
+            <tr>
+              <th scope="col">Target</th>
+              <th scope="col">Pre-fix output</th>
+              <th scope="col" class="num">Re-measured</th>
+              <th scope="col">Verdict</th>
+              <th scope="col">Fixed output</th>
+              <th scope="col" class="num">Re-measured</th>
+              <th scope="col">Verdict</th>
+            </tr>
+          </thead>
+          <tbody id="compare-body"></tbody>
+        </table>
+      </div>
+
+      <h3 id="h-selfcheck">Checks on the ported maths</h3>
+      <p>A port is worth nothing unless it reproduces known values, so the page checks itself on
+        load against reference pairs and prints what it got. Black on white must be exactly 21:1.
+        <code>#767676</code> on white is the canonical colour that sits just above 4.5:1, and its
+        neighbour <code>#777777</code> must sit just below it, which is the whole reason the
+        rounding bug mattered.</p>
+      <div class="scroll-x">
+        <table>
+          <caption>Computed in your browser on page load</caption>
+          <thead>
+            <tr>
+              <th scope="col">Check</th>
+              <th scope="col" class="num">Expected</th>
+              <th scope="col" class="num">Got</th>
+              <th scope="col">Result</th>
+            </tr>
+          </thead>
+          <tbody id="selfcheck-body"></tbody>
+        </table>
+      </div>
+      <p class="note" id="selfcheck-summary"></p>
+
+      <h3 id="h-palette">This page's own text colours, measured</h3>
+      <p>Choosing colours by eye is how a page about contrast ends up failing contrast. Every text
+        token below is read back out of the live CSS custom properties with
+        <code>getComputedStyle</code> and measured by the same ported function, in whichever theme
+        is active right now. Switch the theme at the top of the page and these numbers change with
+        it.</p>
+      <div class="scroll-x">
+        <table>
+          <caption id="palette-caption">Token pairs in the active theme</caption>
+          <thead>
+            <tr>
+              <th scope="col">Text token</th>
+              <th scope="col">Background token</th>
+              <th scope="col" class="num">Measured</th>
+              <th scope="col" class="num">Needs</th>
+              <th scope="col">Result</th>
+            </tr>
+          </thead>
+          <tbody id="palette-body"></tbody>
+        </table>
+      </div>
+      <p class="note" id="palette-summary"></p>
+    </section>
+
+    <section id="checks" aria-labelledby="h-checks">
+      <div class="sechead">
+        <p class="secnum">03</p>
+        <h2 id="h-checks">What it checks, and what it adds on top of axe-core</h2>
+      </div>
+
+      <p>axe-core is good, and it is used here for the rule catalogue it already covers. Three
+        things it does not do are the reason this project exists.</p>
+
+      <div class="grid2">
+        <div class="card">
+          <h3 style="margin-top:0">Contrast where axe reports "incomplete"</h3>
+          <p>axe declines to judge a pair when the background is a gradient, an image or a
+            translucent stack. <code>lib/color.mjs</code> walks the ancestor chain compositing
+            translucent layers in float precision and returns a number. Where no flat backdrop
+            exists it reports <code>incomplete</code> with the reason, because a guessed background
+            turns an unknown into a pass.</p>
+          <p>Because the same source text is injected into the page, a failure can also name the CSS
+            custom property responsible, so the fix points at one line of a token file.</p>
+        </div>
+        <div class="card">
+          <h3 style="margin-top:0">Focus, driven from outside the page</h3>
+          <p>Static analysis cannot tell whether a focus ring appears, because the answer depends on
+            <code>:focus-visible</code> matching, the UA stylesheet and what the element looked like
+            before. <code>lib/focus.mjs</code> snapshots every focusable element unfocused, presses
+            Tab through the document for real, re-snapshots whatever has focus and compares ten
+            computed properties.</p>
+          <p>It reports a missing indicator (2.4.7), an indicator below 3:1 against its surroundings
+            (2.4.11), a tab order that disagrees with document order (2.4.3) and a control that will
+            not release focus (2.1.2) separately, because those have different fixes.</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0">Both colour schemes, plus a reduced-motion pass</h3>
+        <p>Every page loads under <code>prefers-color-scheme: light</code> and <code>dark</code>,
+          and again under <code>prefers-reduced-motion: reduce</code>. A token that passes in one
+          scheme and fails in the other is a common defect that a single-pass audit cannot see. The
+          reduced-motion pass installs probes on <code>requestAnimationFrame</code> and
+          <code>matchMedia</code> before any page script runs, so it can tell script-driven motion
+          that consults the preference from script-driven motion that ignores it.</p>
+      </div>
+
+      <h3>Rules implemented in this repository</h3>
+      <div class="scroll-x">
+        <table>
+          <caption>A further 100 rules come from axe-core, prefixed <code>axe:</code> in the report</caption>
+          <thead>
+            <tr>
+              <th scope="col">Check</th><th scope="col">WCAG</th><th scope="col">Level</th>
+              <th scope="col">What it measures</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td class="num">contrast</td><td class="num">1.4.3 / 1.4.6</td><td>AA / AAA</td><td>Text contrast, with translucency composited and the size threshold applied</td></tr>
+            <tr><td class="num">non-text-contrast</td><td class="num">1.4.11</td><td>AA</td><td>Whether a control has a visible boundary at 3:1 against what is next to it</td></tr>
+            <tr><td class="num">focus-visible</td><td class="num">2.4.7</td><td>AA</td><td>Whether focusing a control changes anything visible</td></tr>
+            <tr><td class="num">focus-appearance</td><td class="num">2.4.11</td><td>AAA</td><td>Whether the focus indicator reaches 3:1 against its surroundings</td></tr>
+            <tr><td class="num">focus-order</td><td class="num">2.4.3</td><td>A</td><td>Whether Tab order follows document order</td></tr>
+            <tr><td class="num">keyboard-trap</td><td class="num">2.1.2</td><td>A</td><td>Whether Tab can always leave a control</td></tr>
+            <tr><td class="num">heading-order</td><td class="num">1.3.1</td><td>A</td><td>Missing h1, skipped levels, empty headings</td></tr>
+            <tr><td class="num">landmarks</td><td class="num">1.3.1</td><td>A</td><td>Missing or duplicated landmarks, and content outside all of them</td></tr>
+            <tr><td class="num">link-text</td><td class="num">2.4.4</td><td>A</td><td>Empty names, generic names, one name pointing at several targets</td></tr>
+            <tr><td class="num">reduced-motion</td><td class="num">2.3.3 / 1.4.2</td><td>AAA / A</td><td>CSS animation, autoplay media and ungated script motion under <code>reduce</code></td></tr>
+            <tr><td class="num">html-lang</td><td class="num">3.1.1</td><td>A</td><td>A usable language tag on the root element</td></tr>
+            <tr><td class="num">document-title</td><td class="num">2.4.2</td><td>A</td><td>A non-empty title</td></tr>
+            <tr><td class="num">meta-viewport</td><td class="num">1.4.4</td><td>AA</td><td>Whether zoom to 200% is blocked</td></tr>
+            <tr><td class="num">doctype, quirks-mode</td><td class="num">none</td><td>robustness</td><td>Whether the page renders in standards mode</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Running it</h3>
+      <div class="scroll-x">
+<pre><code>npm ci
+npx playwright install chromium   # playwright-core does not download browsers itself
+
+# The two fixtures, both schemes. Exits 1 because violations.html is meant to fail.
+node bin/a11y-sweep.mjs
+
+# Your own pages, as URLs or local files.
+node bin/a11y-sweep.mjs https://example.com/ ./dist/index.html
+
+# A saved target list, with a written report.
+cp targets.example.json targets.json   # then edit it
+node bin/a11y-sweep.mjs --targets targets.json --markdown a11y-report.md --json a11y-report.json</code></pre>
+      </div>
+
+      <p>Exit codes are the contract: <code>0</code> ran and passed the gate, <code>1</code>
+        violations that fail the gate, <code>2</code> the run itself could not complete so nothing
+        was verified, <code>3</code> bad usage. Code <code>2</code> is separate on purpose, because
+        a target that would not load has had none of its rules checked, and a CI job that reports
+        that as green is worse than having no CI job.</p>
+
+      <p>For CI, record what an existing site already fails as a baseline, then fail the build only
+        on additions. Baseline fingerprints include the target, the colour scheme and the motion
+        preference, so a regression that only appears in dark mode still fails. The measured value
+        is deliberately excluded, so a ratio drifting from 2.85 to 2.81 is not reported as a new
+        defect.</p>
+    </section>
+
+    <section id="bugs" aria-labelledby="h-bugs">
+      <div class="sechead">
+        <p class="secnum">04</p>
+        <h2 id="h-bugs">Two more bugs worth naming</h2>
+      </div>
+
+      <h3>205 lines of colour maths that had never parsed</h3>
+      <p><code>lib/color.mjs</code> was inherited half-built, and it could not be imported at all.
+        Line 147 read this:</p>
+      <div class="scroll-x">
+<pre><code>// SyntaxError: mixing ?? with || needs parentheses
+{ normal: 400, bold: 700 }[fontWeight] ?? parseFloat(fontWeight) || 400</code></pre>
+      </div>
+      <p>Mixing <code>??</code> with <code>||</code> without parentheses is a SyntaxError, so the
+        module never loaded and could never be injected into a browser. Every contrast check in the
+        file was dead code that read as correct in review. The fix is one pair of parentheses. The
+        test that would have caught it now compiles the injected bundle with
+        <code>vm.Script</code> on every run, so a parse error fails the suite instead of silently
+        disabling the checks.</p>
+
+      <h3>An <code>outline: none</code> failure that was being downgraded to a warning</h3>
+      <p>Chromium reports <code>outline-offset: 1px</code> on a focused link even when
+        <code>outline-style</code> is <code>none</code>, and it keeps a stale
+        <code>outline-color</code> on elements that never paint an outline. The indicator classifier
+        saw a computed style change and credited the page with a weak indicator, which turned the
+        textbook <code>*:focus { outline: none }</code> failure into advice. Outline sub-properties
+        are now ignored unless an outline is actually painted:</p>
+      <div class="scroll-x">
+<pre><code>function outlinePainted(style) {
+  return style.outlineStyle !== 'none' &amp;&amp; (parseFloat(style.outlineWidth) || 0) &gt; 0;
+}
+var ignore = outlinePainted(focused) ? [] : OUTLINE_PROPS;</code></pre>
+      </div>
+      <p>On the negative-control fixture that took <code>focus-visible</code> failures from 4 to 14
+        and its advisory warnings from 10 to 0.</p>
+
+      <h3>Two more, in short</h3>
+      <ul>
+        <li>The CI baseline could not see a dark-mode-only regression. Entries were derived from
+          report groups, and grouping merges a defect across colour schemes, so a new dark-mode
+          violation inherited an existing fingerprint and passed. Entries are now per finding,
+          fingerprinted with target, scheme and motion preference.</li>
+        <li>The keyboard trap check only saw a synchronous trap. Returning to the first element is
+          now treated as a normal wrap, while returning to any other visited element is reported as
+          a trap.</li>
+      </ul>
+    </section>
+
+    <section id="verify" aria-labelledby="h-verify">
+      <div class="sechead">
+        <p class="secnum">05</p>
+        <h2 id="h-verify">The verify run, and the attacks on it</h2>
+      </div>
+
+      <p>Pasted output of <code>bash scripts/verify.sh</code>, exit code 0, with the home directory
+        shortened to <code>~</code>, the repository path replaced by <code>&lt;repo&gt;</code>, and
+        the 154 individual test lines elided for length.</p>
+      <div class="scroll-x">
+<pre><code>== environment
+v24.13.0
+
+== dependencies
+axe-core 4.12.1
+playwright-core 1.58.2
+
+== browser
+chromium: ~/.cache/ms-playwright/chromium-1208/chrome-linux64/chrome
+Google Chrome for Testing 145.0.7632.6
+
+== no committed secrets
+clean
+
+== unit and integration tests
+&#8505; tests 154
+&#8505; suites 0
+&#8505; pass 154
+&#8505; fail 0
+&#8505; cancelled 0
+&#8505; skipped 0
+&#8505; todo 0
+&#8505; duration_ms 33503.444855
+
+== end to end: the clean fixture must exit 0
+a11y-sweep: 1 target(s), level AA, themes light/dark
+  target clean.html  file://&lt;repo&gt;/fixtures/clean.html
+  fail 0  warn 0  incomplete 0  pass 44  runner-errors 0
+exit 0 as required
+
+== end to end: the violations fixture must exit 1
+exit 1 as required
+
+== end to end: the report must name enough distinct rules to be real
+53 violation groups, 14 own rules, 13 axe rules
+
+== end to end: a target that cannot be loaded must exit 2, not 0
+exit 2 as required
+
+ALL CHECKS PASSED</code></pre>
+      </div>
+
+      <p>Every rule is asserted from both sides against a matched pair of fixtures.
+        <code>fixtures/violations.html</code> breaks every rule at least once, so a rule that never
+        fires is caught. <code>fixtures/clean.html</code> satisfies every rule in both colour
+        schemes, so a rule that fires on everything is caught. The suite also asserts a floor on the
+        positive determinations the clean fixture produces, at least 20 overall, at least 12 from the
+        contrast check and at least 8 from the Tab walk, so a checker that silently examines nothing
+        cannot pass.</p>
+
+      <h3>The verify command was attacked before being trusted</h3>
+      <p>Four deliberate breakages, each applied to working code, verify run, then reverted. After
+        restoring, all three touched files were byte-compared against their pre-attack copies and
+        verify was re-run to exit 0.</p>
+      <div class="scroll-x">
+        <table>
+          <caption>Mutation attacks on the verify command</caption>
+          <thead>
+            <tr><th scope="col">Breakage</th><th scope="col" class="num">verify exit</th><th scope="col">What caught it</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Every in-page rule stubbed to return <code>[]</code></td><td class="num">1</td><td>31 of 154 tests failed, including all 14 "fires on violations.html" checks and the browser-side rule-count gate</td></tr>
+            <tr><td><code>axeFindings()</code> made to return <code>[]</code></td><td class="num">1</td><td>13 tests failed, all of them <code>axe:*</code> rules that stopped firing</td></tr>
+            <tr><td>The original <code>??</code>/<code>||</code> SyntaxError reintroduced into <code>lib/color.mjs</code></td><td class="num">1</td><td>Both browser test files aborted on module load; the classic-script parse test failed</td></tr>
+            <tr><td>The <code>nearestPassing</code> quantise fix reverted</td><td class="num">1</td><td>3 colour tests failed, including the sweep that re-measures every suggested hex string</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="selfaudit" aria-labelledby="h-selfaudit">
+      <div class="sechead">
+        <p class="secnum">06</p>
+        <h2 id="h-selfaudit">This page, audited by the tool it documents</h2>
+      </div>
+
+      <p>A tool whose own site fails its own audit is the easiest criticism there is, so this page
+        was served over loopback HTTP and swept by the auditor in this repository, in both colour
+        schemes and under reduced motion. Command and pasted output:</p>
+      <div class="scroll-x">
+<pre><code>python3 -m http.server 0 --directory docs        # bound to 127.0.0.1:39089
+node bin/a11y-sweep.mjs http://127.0.0.1:39089/index.html
+
+a11y-sweep: 1 target(s), level AA, themes light/dark
+  target 127.0.0.1  http://127.0.0.1:39089/index.html
+  fail 0  warn 0  incomplete 0  pass 168  runner-errors 0
+exit 0</code></pre>
+      </div>
+
+      <p>168 positive determinations, no failures, no warnings and nothing left
+        <code>incomplete</code>. The <code>incomplete</code> count matters as much as the failure
+        count, because a page whose contrast could not be measured is unverified rather than
+        passing.</p>
+
+      <h3>What the audit found on the first pass, and what changed</h3>
+      <p>The first sweep of this page failed. Both defects were real and both are fixed above.</p>
+      <div class="scroll-x">
+        <table>
+          <caption>Findings on the first run of the auditor against this page</caption>
+          <thead>
+            <tr><th scope="col">Finding</th><th scope="col">Cause</th><th scope="col">Fix</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>non-text-contrast</code> 1.4.11, 2 controls, both colour inputs</td>
+              <td>The colour picker inputs rendered a 2px inset border in Chromium's own colours, and
+                the measured boundary came in below 3:1 against the panel behind them.</td>
+              <td>Explicit 1px <code>--edge-strong</code> border on
+                <code>input[type=color]</code>, measured at 4.03:1 or better against every surface
+                it sits on, in both themes.</td>
+            </tr>
+            <tr>
+              <td><code>focus-appearance</code> 2.4.11, the skip link</td>
+              <td>The skip link was positioned off screen with a transparent backdrop, so the
+                indicator had nothing measurable behind it and came back
+                <code>incomplete</code>.</td>
+              <td>The link now carries an opaque <code>--surface</code> background and a 2px border
+                at all times, so its focus ring is measured against a real colour.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p class="note">Both counts above come from the same command, run before and after the fixes.
+        The audit covers the loaded state of the page only, so it says nothing about the demo's
+        behaviour after you change an input. That limitation applies to this page exactly as it
+        applies to any other.</p>
+    </section>
+
+    <section id="limits" aria-labelledby="h-limits">
+      <div class="sechead">
+        <p class="secnum">07</p>
+        <h2 id="h-limits">Limitations, stated plainly</h2>
+      </div>
+
+      <p>Roughly a third of WCAG is not machine decidable. Treating a green run as conformance is
+        the main way tools like this cause harm, so here is what this one cannot see.</p>
+
+      <dl class="kv">
+        <div>
+          <dt>It cannot judge meaning</dt>
+          <dd style="font-family:var(--sans)"><code>alt="image"</code> on a chart passes. A heading
+            that does not describe its section passes. A link named "Download the report" pointing
+            at last year's report passes. Help text that is present and incomprehensible passes.
+            axe checks that alt text exists. Nothing here checks that it is useful.</dd>
+        </div>
+        <div>
+          <dt>Only the loaded state is audited</dt>
+          <dd style="font-family:var(--sans)">There is no clicking, scrolling, hovering or form
+            submission. Modal dialogs, dropdown menus, tab panels, toasts, validation messages and
+            anything behind a route change are never rendered, so they are never checked. On a
+            JavaScript-heavy application that can be most of the interface. The audit waits for
+            <code>load</code> and a short settle period, and later content is missed.</dd>
+        </div>
+        <div>
+          <dt>Chromium only</dt>
+          <dd style="font-family:var(--sans)">One engine, one platform. Firefox and WebKit compute
+            some styles differently and handle focus differently, and neither is checked.</dd>
+        </div>
+        <div>
+          <dt>Contrast is measured against a flat backdrop or not at all</dt>
+          <dd style="font-family:var(--sans)">Text over a gradient, a photograph, a video or a
+            <code>backdrop-filter</code> is reported <code>incomplete</code> with the reason and
+            needs a human to check it against the lightest and darkest part of the image. Text
+            painted with <code>background-clip: text</code>, <code>mix-blend-mode</code> or an SVG
+            fill is not measured at all.</dd>
+        </div>
+        <div>
+          <dt>The focus walk stops early on any interruption</dt>
+          <dd style="font-family:var(--sans)">It ends when focus leaves the document or revisits an
+            element, so a trap partway down the page leaves everything after it unchecked. Those
+            elements are listed under an advisory warning rather than reported as passing, and they
+            have not been verified.</dd>
+        </div>
+        <div>
+          <dt>Focus indicator contrast is approximated</dt>
+          <dd style="font-family:var(--sans)">2.4.11 asks about the indicator against the adjacent
+            colours on both sides. This measures it against the resolved background of the parent
+            element, which is right for an outline with a positive offset on a flat background and
+            approximate otherwise. The area and thickness requirements are not implemented.</dd>
+        </div>
+        <div>
+          <dt>Reduced motion is inferred, not watched</dt>
+          <dd style="font-family:var(--sans)">The check reads computed <code>animation-name</code>
+            and <code>animation-duration</code> under <code>reduce</code> and counts
+            <code>requestAnimationFrame</code> calls. Motion from canvas drawing, WebGL, video, an
+            animated GIF or direct style mutation on a timer is invisible to it. A page that queries
+            <code>matchMedia</code> and then ignores the answer is credited with having asked.</dd>
+        </div>
+        <div>
+          <dt>Screen reader behaviour is not tested</dt>
+          <dd style="font-family:var(--sans)">The accessible name computation is a simplification of
+            the accname specification, and no assistive technology is involved. Announcement order,
+            table navigation, live region timing and <code>aria-describedby</code> verbosity are
+            outside what this can see.</dd>
+        </div>
+        <div>
+          <dt>There is no built-in list of sites</dt>
+          <dd style="font-family:var(--sans)">Targets come from the command line or from a
+            <code>targets.json</code> you create, which is gitignored so a list of staging URLs never
+            lands in a public repository. What ships is the tool plus three fixture pages.</dd>
+        </div>
+      </dl>
+
+      <p>Use this to clear the mechanical failures, then test with a keyboard and a screen reader.
+        Captions quality, reading level, whether an error message says how to fix the error, whether
+        a time limit is adjustable, whether a drag interaction has a keyboard equivalent and whether
+        the page survives 400% zoom at 320px all need a person.</p>
+    </section>
+
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>a11y-sweep is MIT licensed. Catalog task HLTH-046, part of the thousand project.
+      <a href="https://github.com/JesseRWeigel/a11y-sweep#readme">Read the full README</a>, which
+      carries the pasted verify output and the complete limitations list.</p>
+    <p>This page loads no fonts, no scripts and no images from anywhere. Everything it does runs
+      from the single HTML file you are reading.</p>
+  </div>
+</footer>
+
+<script>
+(function () {
+  'use strict';
+
+  /* =====================================================================
+     Ported verbatim from lib/color.mjs, export keywords removed. Comments
+     trimmed. Nothing else about these functions changed, which is what makes
+     the numbers on this page the same numbers the auditor reports.
+     ===================================================================== */
+
+  var NAMED = {
+    transparent: [0, 0, 0, 0],
+    black: [0, 0, 0, 1], white: [255, 255, 255, 1], red: [255, 0, 0, 1],
+    lime: [0, 255, 0, 1], blue: [0, 0, 255, 1], yellow: [255, 255, 0, 1],
+    aqua: [0, 255, 255, 1], cyan: [0, 255, 255, 1], fuchsia: [255, 0, 255, 1],
+    magenta: [255, 0, 255, 1], silver: [192, 192, 192, 1], gray: [128, 128, 128, 1],
+    grey: [128, 128, 128, 1], maroon: [128, 0, 0, 1], olive: [128, 128, 0, 1],
+    green: [0, 128, 0, 1], purple: [128, 0, 128, 1], teal: [0, 128, 128, 1],
+    navy: [0, 0, 128, 1], orange: [255, 165, 0, 1]
+  };
+
+  function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+  function parseColor(input) {
+    if (input == null) return null;
+    var s = String(input).trim().toLowerCase();
+    if (!s || s === 'none' || s === 'currentcolor' || s === 'inherit') return null;
+
+    if (Object.prototype.hasOwnProperty.call(NAMED, s)) {
+      var n = NAMED[s];
+      return { r: n[0], g: n[1], b: n[2], a: n[3] };
+    }
+
+    if (s[0] === '#') {
+      var h = s.slice(1);
+      var hex = function (t) { return parseInt(t, 16); };
+      if (h.length === 3 || h.length === 4) {
+        var q = h.split('').map(hex);
+        if ([q[0], q[1], q[2]].some(Number.isNaN)) return null;
+        return { r: q[0] * 17, g: q[1] * 17, b: q[2] * 17, a: h.length === 4 ? (q[3] * 17) / 255 : 1 };
+      }
+      if (h.length === 6 || h.length === 8) {
+        var r6 = hex(h.slice(0, 2)), g6 = hex(h.slice(2, 4)), b6 = hex(h.slice(4, 6));
+        if ([r6, g6, b6].some(Number.isNaN)) return null;
+        return { r: r6, g: g6, b: b6, a: h.length === 8 ? hex(h.slice(6, 8)) / 255 : 1 };
+      }
+      return null;
+    }
+
+    var fn = s.match(/^(rgba?|hsla?|color)\(([^)]*)\)$/);
+    if (!fn) return null;
+    var parts = fn[2].replace(/\//g, ' ').split(/[\s,]+/).filter(Boolean);
+
+    var num = function (t, scale) {
+      if (t == null) return null;
+      if (t.endsWith('%')) return (parseFloat(t) / 100) * scale;
+      return parseFloat(t);
+    };
+
+    if (fn[1] === 'rgb' || fn[1] === 'rgba') {
+      var r = num(parts[0], 255), g = num(parts[1], 255), b = num(parts[2], 255);
+      if ([r, g, b].some(function (v) { return v == null || Number.isNaN(v); })) return null;
+      var a = parts.length > 3 ? num(parts[3], 1) : 1;
+      if (a == null || Number.isNaN(a)) a = 1;
+      return { r: clamp(r, 0, 255), g: clamp(g, 0, 255), b: clamp(b, 0, 255), a: clamp(a, 0, 1) };
+    }
+    if (fn[1] === 'hsl' || fn[1] === 'hsla') {
+      var hh = parseFloat(parts[0]), sat = parseFloat(parts[1]) / 100, ll = parseFloat(parts[2]) / 100;
+      if ([hh, sat, ll].some(Number.isNaN)) return null;
+      var ha = parts.length > 3 ? num(parts[3], 1) : 1;
+      if (ha == null || Number.isNaN(ha)) ha = 1;
+      var c = hslToRgb(hh, sat, ll);
+      return { r: c.r, g: c.g, b: c.b, a: clamp(ha, 0, 1) };
+    }
+    if (fn[1] === 'color' && parts[0] === 'srgb') {
+      var cr = parseFloat(parts[1]) * 255, cg = parseFloat(parts[2]) * 255, cb = parseFloat(parts[3]) * 255;
+      if ([cr, cg, cb].some(Number.isNaN)) return null;
+      var ca = parts.length > 4 ? parseFloat(parts[4]) : 1;
+      return { r: clamp(cr, 0, 255), g: clamp(cg, 0, 255), b: clamp(cb, 0, 255), a: Number.isNaN(ca) ? 1 : clamp(ca, 0, 1) };
+    }
+    return null;
+  }
+
+  function hslToRgb(h, s, l) {
+    h = ((h % 360) + 360) % 360;
+    var c = (1 - Math.abs(2 * l - 1)) * s;
+    var x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    var m = l - c / 2;
+    var seg = [[c, x, 0], [x, c, 0], [0, c, x], [0, x, c], [x, 0, c], [c, 0, x]][Math.floor(h / 60) % 6];
+    return { r: (seg[0] + m) * 255, g: (seg[1] + m) * 255, b: (seg[2] + m) * 255 };
+  }
+
+  function channelToLinear(c) {
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  }
+
+  function relativeLuminance(c) {
+    var R = channelToLinear(c.r / 255), G = channelToLinear(c.g / 255), B = channelToLinear(c.b / 255);
+    return 0.2126 * R + 0.7152 * G + 0.0722 * B;
+  }
+
+  function composite(fg, bg) {
+    var a = fg.a == null ? 1 : fg.a;
+    if (a >= 1) return { r: fg.r, g: fg.g, b: fg.b, a: 1 };
+    return {
+      r: fg.r * a + bg.r * (1 - a),
+      g: fg.g * a + bg.g * (1 - a),
+      b: fg.b * a + bg.b * (1 - a),
+      a: 1
+    };
+  }
+
+  function contrastRatio(a, b) {
+    var la = relativeLuminance(a), lb = relativeLuminance(b);
+    var lighter = Math.max(la, lb), darker = Math.min(la, lb);
+    return (lighter + 0.05) / (darker + 0.05);
+  }
+
+  function isLargeText(fontSizePx, fontWeight) {
+    var w = typeof fontWeight === 'string'
+      ? ({ normal: 400, bold: 700, bolder: 700, lighter: 100 }[fontWeight] ?? (parseFloat(fontWeight) || 400))
+      : (fontWeight || 400);
+    if (fontSizePx >= 24) return true;
+    return w >= 700 && fontSizePx >= 18.6667;
+  }
+
+  function requiredRatio(fontSizePx, fontWeight, level) {
+    var large = isLargeText(fontSizePx, fontWeight);
+    if (level === 'AAA') return large ? 4.5 : 7;
+    return large ? 3 : 4.5;
+  }
+
+  function toHex(c) {
+    var h = function (v) { return Math.round(clamp(v, 0, 255)).toString(16).padStart(2, '0'); };
+    return ('#' + h(c.r) + h(c.g) + h(c.b)).toUpperCase();
+  }
+
+  function rgbToHsl(c) {
+    var R = c.r / 255, G = c.g / 255, B = c.b / 255;
+    var max = Math.max(R, G, B), min = Math.min(R, G, B), d = max - min;
+    var l = (max + min) / 2;
+    if (d === 0) return { h: 0, s: 0, l: l };
+    var s = d / (1 - Math.abs(2 * l - 1));
+    var h;
+    if (max === R) h = 60 * (((G - B) / d) % 6);
+    else if (max === G) h = 60 * ((B - R) / d + 2);
+    else h = 60 * ((R - G) / d + 4);
+    return { h: ((h % 360) + 360) % 360, s: s, l: l };
+  }
+
+  function quantize(c) {
+    return {
+      r: Math.round(clamp(c.r, 0, 255)),
+      g: Math.round(clamp(c.g, 0, 255)),
+      b: Math.round(clamp(c.b, 0, 255)),
+      a: 1
+    };
+  }
+
+  function nearestPassing(fg, bg, target) {
+    var current = contrastRatio(fg, bg);
+    if (current >= target) return { color: toHex(fg), ratio: current, changed: false };
+    var hsl = rgbToHsl(fg);
+    var bgLum = relativeLuminance(bg);
+    var directions = bgLum > 0.18 ? [0, 1] : [1, 0];
+    for (var i = 0; i < directions.length; i += 1) {
+      var dir = directions[i];
+      var endpoint = dir === 0 ? 0 : 1;
+      var at = function (li) { return quantize(hslToRgb(hsl.h, hsl.s, li)); };
+      if (contrastRatio(at(endpoint), bg) < target) continue;
+      var lo = hsl.l;
+      var hi = endpoint;
+      for (var k = 0; k < 40; k += 1) {
+        var mid = (lo + hi) / 2;
+        if (contrastRatio(at(mid), bg) >= target) hi = mid; else lo = mid;
+      }
+      var out = at(hi);
+      var ratio = contrastRatio(out, bg);
+      if (ratio < target) continue;
+      return { color: toHex(out), ratio: ratio, changed: true };
+    }
+    return null;
+  }
+
+  /* The pre-fix version, reproduced so the page can show the difference: the
+     search runs on float channels and the result is rounded only when it is
+     turned into a hex string. */
+  function nearestPassingFloatSearch(fg, bg, target) {
+    var current = contrastRatio(fg, bg);
+    if (current >= target) return { color: toHex(fg), ratio: current, changed: false };
+    var hsl = rgbToHsl(fg);
+    var bgLum = relativeLuminance(bg);
+    var directions = bgLum > 0.18 ? [0, 1] : [1, 0];
+    for (var i = 0; i < directions.length; i += 1) {
+      var endpoint = directions[i] === 0 ? 0 : 1;
+      var at = function (li) { return hslToRgb(hsl.h, hsl.s, li); };
+      if (contrastRatio(at(endpoint), bg) < target) continue;
+      var lo = hsl.l;
+      var hi = endpoint;
+      for (var k = 0; k < 40; k += 1) {
+        var mid = (lo + hi) / 2;
+        if (contrastRatio(at(mid), bg) >= target) hi = mid; else lo = mid;
+      }
+      var out = at(hi);
+      return { color: toHex(out), ratio: contrastRatio(out, bg), changed: true };
+    }
+    return null;
+  }
+
+  /* ===================== small DOM helpers ============================= */
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  function fmt(n, places) {
+    if (n == null || !isFinite(n)) return 'n/a';
+    return n.toFixed(places == null ? 4 : places);
+  }
+
+  /** Verdict cell: text label, a glyph, and a shape. Never colour alone. */
+  function verdict(kind, label) {
+    var glyph = kind === 'pass' ? '✓' : kind === 'warn' ? '!' : '✗';
+    var span = document.createElement('span');
+    span.className = 'verdict is-' + kind;
+    var mark = document.createElement('span');
+    mark.className = 'mark';
+    mark.setAttribute('aria-hidden', 'true');
+    var inner = document.createElement('span');
+    inner.textContent = glyph;
+    mark.appendChild(inner);
+    span.appendChild(mark);
+    span.appendChild(document.createTextNode(label));
+    return span;
+  }
+
+  function cell(row, content, cls) {
+    var td = document.createElement('td');
+    if (cls) td.className = cls;
+    if (typeof content === 'string') td.textContent = content;
+    else if (content) td.appendChild(content);
+    row.appendChild(td);
+    return td;
+  }
+
+  function swatchFor(hex) {
+    var frag = document.createDocumentFragment();
+    var sw = document.createElement('span');
+    sw.className = 'swatch';
+    sw.style.background = hex;
+    sw.setAttribute('aria-hidden', 'true');
+    frag.appendChild(sw);
+    frag.appendChild(document.createTextNode(hex));
+    return frag;
+  }
+
+  /* ===================== theme control ================================ */
+
+  var THEMES = ['system', 'light', 'dark'];
+
+  function applyTheme(name) {
+    if (name === 'system') delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = name;
+    THEMES.forEach(function (t) {
+      var btn = $('theme-' + t);
+      if (btn) btn.setAttribute('aria-pressed', String(t === name));
+    });
+    try { window.localStorage.setItem('a11y-sweep-theme', name); } catch (e) { /* private mode */ }
+    renderPalette();
+  }
+
+  var stored = null;
+  try { stored = window.localStorage.getItem('a11y-sweep-theme'); } catch (e) { stored = null; }
+  THEMES.forEach(function (t) {
+    var btn = $('theme-' + t);
+    if (btn) btn.addEventListener('click', function () { applyTheme(t); });
+  });
+
+  /* ===================== the contrast demo ============================ */
+
+  var GAUGE_MAX = 21;
+  function gaugePos(ratio) {
+    var r = Math.max(1, Math.min(GAUGE_MAX, ratio));
+    return (Math.log(r) / Math.log(GAUGE_MAX)) * 100;
+  }
+
+  var THRESHOLDS = [
+    { name: '1.4.3 AA, normal text', value: 4.5 },
+    { name: '1.4.3 AA, large text', value: 3 },
+    { name: '1.4.6 AAA, normal text', value: 7 },
+    { name: '1.4.6 AAA, large text', value: 4.5 },
+    { name: '1.4.11 AA, control boundaries and graphics', value: 3 }
+  ];
+
+  function readColorField(hexInput, swatchInput) {
+    var parsed = parseColor(hexInput.value);
+    if (parsed) return parsed;
+    return null;
+  }
+
+  function update(source) {
+    var fgRaw = parseColor($('fg-hex').value);
+    var bgRaw = parseColor($('bg-hex').value);
+    var problems = [];
+    if (!fgRaw) problems.push('foreground');
+    if (!bgRaw) problems.push('background');
+
+    if (problems.length) {
+      $('ratio-num').textContent = '----';
+      $('ratio-detail').textContent = 'Cannot parse the ' + problems.join(' or the ')
+        + ' colour, so nothing is measured. parseColor returns null rather than guessing a value, '
+        + 'because a guessed colour turns an unknown into a pass.';
+      $('thresholds-body').textContent = '';
+      $('suggest-body').textContent = '';
+      $('compare-body').textContent = '';
+      $('live').textContent = 'Unparseable ' + problems.join(' and ') + ' colour. Nothing measured.';
+      return;
+    }
+
+    // The auditor only ever compares opaque colours, having resolved the
+    // background stack first. Composite translucent input onto white so the
+    // demo does the same thing rather than inventing a rule of its own.
+    var white = { r: 255, g: 255, b: 255, a: 1 };
+    var bg = composite(bgRaw, white);
+    var fg = composite(fgRaw, bg);
+
+    var fgHex = toHex(fg);
+    var bgHex = toHex(bg);
+    if (source !== 'fg-swatch') $('fg-swatch').value = fgHex.toLowerCase();
+    if (source !== 'bg-swatch') $('bg-swatch').value = bgHex.toLowerCase();
+
+    var size = parseFloat($('font-size').value);
+    if (!isFinite(size) || size <= 0) size = 16;
+    var weight = parseFloat($('font-weight').value) || 400;
+
+    var ratio = contrastRatio(fg, bg);
+    $('ratio-num').textContent = fmt(ratio);
+    $('ratio-detail').textContent = 'Foreground ' + fgHex + ' on background ' + bgHex
+      + (fgRaw.a < 1 || bgRaw.a < 1 ? ', after compositing the translucent input onto white.' : '.');
+
+    $('gauge-fill').style.width = gaugePos(ratio) + '%';
+    $('gauge-marker').style.left = gaugePos(ratio) + '%';
+    $('gauge-track').setAttribute('aria-label',
+      'Contrast ratio ' + fmt(ratio, 2) + ' to 1 on a scale from 1 to 21.');
+
+    var large = isLargeText(size, weight);
+    var aaTarget = requiredRatio(size, weight, 'AA');
+    var aaaTarget = requiredRatio(size, weight, 'AAA');
+
+    var tb = $('thresholds-body');
+    tb.textContent = '';
+    THRESHOLDS.forEach(function (t) {
+      var row = document.createElement('tr');
+      cell(row, t.name);
+      cell(row, fmt(t.value, t.value === 4.5 ? 1 : 0) + ':1', 'num');
+      var ok = ratio >= t.value;
+      cell(row, verdict(ok ? 'pass' : 'fail', ok ? 'PASS' : 'FAIL'));
+      tb.appendChild(row);
+    });
+
+    $('applies-note').textContent = 'At ' + size + 'px and weight ' + weight + ' this counts as '
+      + (large ? 'large' : 'normal') + ' text, so the criterion that applies is '
+      + aaTarget + ':1 at AA and ' + aaaTarget + ':1 at AAA. Measured '
+      + fmt(ratio, 2) + ':1, which ' + (ratio >= aaTarget ? 'meets' : 'misses') + ' AA and '
+      + (ratio >= aaaTarget ? 'meets' : 'misses') + ' AAA.';
+
+    // Suggestions, each re-measured from its printed hex string.
+    var sb = $('suggest-body');
+    sb.textContent = '';
+    [{ label: 'AA, ' + aaTarget + ':1', target: aaTarget },
+     { label: 'AAA, ' + aaaTarget + ':1', target: aaaTarget }].forEach(function (spec) {
+      var row = document.createElement('tr');
+      cell(row, spec.label);
+      var fix = nearestPassing(fg, bg, spec.target);
+      if (!fix) {
+        cell(row, 'no colour at this hue and saturation reaches the target');
+        cell(row, 'n/a', 'num');
+        cell(row, verdict('warn', 'BACKGROUND MUST CHANGE'));
+        cell(row, '');
+        sb.appendChild(row);
+        return;
+      }
+      var remeasured = contrastRatio(parseColor(fix.color), bg);
+      cell(row, swatchFor(fix.color), 'num');
+      cell(row, fmt(remeasured) + ':1', 'num');
+      var ok = remeasured >= spec.target;
+      cell(row, verdict(ok ? 'pass' : 'fail',
+        ok ? (fix.changed ? 'PASS' : 'ALREADY PASSES') : 'FAIL'));
+      var applyCell = cell(row, '');
+      if (fix.changed) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'action';
+        btn.textContent = 'Use ' + fix.color;
+        btn.addEventListener('click', function () {
+          $('fg-hex').value = fix.color;
+          update('apply');
+          $('live').textContent = 'Foreground set to ' + fix.color + ', now measuring '
+            + fmt(contrastRatio(parseColor(fix.color), bg), 2) + ' to 1.';
+        });
+        applyCell.appendChild(btn);
+      }
+      sb.appendChild(row);
+    });
+
+    // Old search against new search.
+    var cb = $('compare-body');
+    cb.textContent = '';
+    [aaTarget, aaaTarget].forEach(function (target) {
+      var row = document.createElement('tr');
+      cell(row, target + ':1');
+      var oldFix = nearestPassingFloatSearch(fg, bg, target);
+      var newFix = nearestPassing(fg, bg, target);
+      [oldFix, newFix].forEach(function (fix) {
+        if (!fix) {
+          cell(row, 'none');
+          cell(row, 'n/a', 'num');
+          cell(row, verdict('warn', 'NO SUGGESTION'));
+          return;
+        }
+        var rm = contrastRatio(parseColor(fix.color), bg);
+        cell(row, swatchFor(fix.color), 'num');
+        cell(row, fmt(rm) + ':1', 'num');
+        var ok = rm >= target;
+        cell(row, verdict(ok ? 'pass' : 'fail', ok ? 'PASS' : 'FAIL'));
+      });
+      cb.appendChild(row);
+    });
+
+    var sample = $('sample-text');
+    sample.style.color = fgHex;
+    sample.style.fontSize = size + 'px';
+    sample.style.fontWeight = String(weight);
+    $('sample-box').style.background = bgHex;
+
+    $('live').textContent = fgHex + ' on ' + bgHex + ' measures ' + fmt(ratio, 2)
+      + ' to 1, which ' + (ratio >= aaTarget ? 'passes' : 'fails') + ' the ' + aaTarget
+      + ' to 1 that applies at AA.';
+  }
+
+  ['fg-hex', 'bg-hex', 'font-size', 'font-weight'].forEach(function (id) {
+    $(id).addEventListener('input', function () { update(id); });
+    $(id).addEventListener('change', function () { update(id); });
+  });
+  ['fg-swatch', 'bg-swatch'].forEach(function (id) {
+    $(id).addEventListener('input', function () {
+      $(id === 'fg-swatch' ? 'fg-hex' : 'bg-hex').value = $(id).value.toUpperCase();
+      update(id);
+    });
+  });
+  $('swap').addEventListener('click', function () {
+    var f = $('fg-hex').value;
+    $('fg-hex').value = $('bg-hex').value;
+    $('bg-hex').value = f;
+    update('swap');
+    $('live').textContent = 'Swapped. Foreground is now ' + $('fg-hex').value + '.';
+  });
+  $('demo-form').addEventListener('submit', function (e) { e.preventDefault(); });
+
+  /* ============ checks on the port, against known values ============== */
+
+  function runSelfChecks() {
+    var W = parseColor('#ffffff');
+    var checks = [];
+
+    var bw = contrastRatio(parseColor('#000000'), W);
+    checks.push({
+      name: 'Black on white is exactly 21:1',
+      expected: '21.0000 exactly',
+      got: fmt(bw),
+      ok: bw === 21
+    });
+
+    var c767 = contrastRatio(parseColor('#767676'), W);
+    checks.push({
+      name: '#767676 on white sits just above 4.5:1',
+      expected: '4.5 to 4.6',
+      got: fmt(c767),
+      ok: c767 >= 4.5 && c767 < 4.6
+    });
+
+    var c777 = contrastRatio(parseColor('#777777'), W);
+    checks.push({
+      name: '#777777 on white sits just below 4.5:1',
+      expected: 'under 4.5',
+      got: fmt(c777),
+      ok: c777 < 4.5
+    });
+
+    var c999 = contrastRatio(parseColor('#999999'), W);
+    checks.push({
+      name: '#999999 on white, the failing pair from the README',
+      expected: '2.8 to 2.9',
+      got: fmt(c999),
+      ok: c999 >= 2.8 && c999 < 2.9
+    });
+
+    var fixed = nearestPassing(parseColor('#999999'), W, 4.5);
+    var fixedRe = fixed ? contrastRatio(parseColor(fixed.color), W) : null;
+    checks.push({
+      name: 'Quantised search suggests #767676, re-measured at or above 4.5',
+      expected: '#767676, 4.5 or more',
+      got: (fixed ? fixed.color : 'none') + ', ' + fmt(fixedRe),
+      ok: !!fixed && fixed.color === '#767676' && fixedRe >= 4.5
+    });
+
+    var old = nearestPassingFloatSearch(parseColor('#999999'), W, 4.5);
+    var oldRe = old ? contrastRatio(parseColor(old.color), W) : null;
+    checks.push({
+      name: 'Pre-fix float search reproduces the bug: #777777, under 4.5',
+      expected: '#777777, under 4.5',
+      got: (old ? old.color : 'none') + ', ' + fmt(oldRe),
+      ok: !!old && old.color === '#777777' && oldRe < 4.5
+    });
+
+    var large = isLargeText(24, 400) && isLargeText(19, 700) && !isLargeText(18, 700)
+      && !isLargeText(23.9, 400);
+    checks.push({
+      name: 'Large text is 24px, or 18.6667px at weight 700',
+      expected: 'true, true, false, false',
+      got: [isLargeText(24, 400), isLargeText(19, 700), isLargeText(18, 700), isLargeText(23.9, 400)].join(', '),
+      ok: large
+    });
+
+    var body = $('selfcheck-body');
+    body.textContent = '';
+    var failed = 0;
+    checks.forEach(function (c) {
+      if (!c.ok) failed += 1;
+      var row = document.createElement('tr');
+      cell(row, c.name);
+      cell(row, c.expected, 'num');
+      cell(row, c.got, 'num');
+      cell(row, verdict(c.ok ? 'pass' : 'fail', c.ok ? 'PASS' : 'FAIL'));
+      body.appendChild(row);
+    });
+    $('selfcheck-summary').textContent = failed === 0
+      ? checks.length + ' of ' + checks.length + ' checks passed in this browser, so the port '
+        + 'reproduces the reference values the node test suite asserts.'
+      : failed + ' of ' + checks.length + ' checks FAILED in this browser. Trust the repository, '
+        + 'not this page, until that is explained.';
+  }
+
+  /* ====== measure the page's own text colours, live, in either theme ==== */
+
+  var PALETTE_PAIRS = [
+    ['--ink', '--bg', 4.5, 'body text on the page background'],
+    ['--ink', '--surface', 4.5, 'body text on a card or table'],
+    ['--ink', '--panel', 4.5, 'body text on inline code'],
+    ['--muted', '--bg', 4.5, 'secondary text on the page background'],
+    ['--muted', '--surface', 4.5, 'secondary text on a card'],
+    ['--muted', '--panel', 4.5, 'secondary text on a panel'],
+    ['--accent', '--surface', 4.5, 'links in the masthead and footer'],
+    ['--accent', '--bg', 4.5, 'links in body text'],
+    ['--ok', '--surface', 4.5, 'PASS labels'],
+    ['--bad', '--surface', 4.5, 'FAIL labels'],
+    ['--warn', '--surface', 4.5, 'advisory labels'],
+    ['--edge-strong', '--surface', 3, 'control borders, 1.4.11'],
+    ['--edge-strong', '--bg', 3, 'control borders on the page background'],
+    ['--focus', '--surface', 3, 'the focus ring, 2.4.11']
+  ];
+
+  function renderPalette() {
+    var cs = getComputedStyle(document.documentElement);
+    var body = $('palette-body');
+    if (!body) return;
+    body.textContent = '';
+    var failed = 0;
+    var measured = 0;
+    PALETTE_PAIRS.forEach(function (pair) {
+      var fgTok = pair[0], bgTok = pair[1], need = pair[2], where = pair[3];
+      var fg = parseColor(cs.getPropertyValue(fgTok));
+      var bg = parseColor(cs.getPropertyValue(bgTok));
+      var row = document.createElement('tr');
+      cell(row, fgTok + ', ' + where);
+      cell(row, bgTok);
+      if (!fg || !bg) {
+        cell(row, 'not measurable', 'num');
+        cell(row, need + ':1', 'num');
+        cell(row, verdict('warn', 'INCOMPLETE'));
+        body.appendChild(row);
+        return;
+      }
+      measured += 1;
+      var r = contrastRatio(composite(fg, bg), bg);
+      var ok = r >= need;
+      if (!ok) failed += 1;
+      cell(row, fmt(r, 2) + ':1', 'num');
+      cell(row, need + ':1', 'num');
+      cell(row, verdict(ok ? 'pass' : 'fail', ok ? 'PASS' : 'FAIL'));
+      body.appendChild(row);
+    });
+    var theme = document.documentElement.dataset.theme || 'system';
+    var effective = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+      ? 'dark' : 'light';
+    $('palette-caption').textContent = 'Token pairs measured in the '
+      + (theme === 'system' ? 'system theme, currently rendering ' + effective : theme + ' theme')
+      + '. Values are read from the live custom properties.';
+    $('palette-summary').textContent = failed === 0
+      ? 'All ' + measured + ' pairs meet their threshold. Body text and secondary text clear 4.5:1, '
+        + 'control borders and the focus ring clear 3:1.'
+      : failed + ' of ' + measured + ' pairs FAIL their threshold, which is a defect in this page.';
+  }
+
+  if (window.matchMedia) {
+    var mq = window.matchMedia('(prefers-color-scheme: dark)');
+    var onScheme = function () {
+      if (!document.documentElement.dataset.theme) renderPalette();
+    };
+    if (mq.addEventListener) mq.addEventListener('change', onScheme);
+    else if (mq.addListener) mq.addListener(onScheme);
+  }
+
+  applyTheme(THEMES.indexOf(stored) === -1 ? 'system' : stored);
+  runSelfChecks();
+  update('init');
+}());
+</script>
+</body>
+</html>
