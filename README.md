@@ -27,7 +27,9 @@ Two corrections, so the README does not claim more than the code does.
    a `targets.json` you create from `targets.example.json`, and that file is gitignored so a list
    of staging URLs never lands in a public repo. The HTTP path is exercised for real by the test
    suite, which serves a fixture over loopback and audits it. What ships in the repo is the tool
-   plus two fixture pages, and the fixtures are what the verify command runs against.
+   plus three fixture pages, and the fixtures are what the verify command runs against. A run with
+   no arguments targets two of them, `violations.html` and `clean.html`; `trap.html` is used by the
+   keyboard-trap tests.
 2. **"The first run's critical violations are all fixed" is not satisfied here.** That clause is
    about other repositories. This project delivers the audit, the CI wiring and the baseline
    mechanism. Running it against a specific site and fixing what it finds is separate work on that
