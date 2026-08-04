@@ -10,7 +10,7 @@ real Chromium, adds its own WCAG colour contrast, keyboard focus and reduced-mot
 every page twice (light scheme and dark scheme), and prints one prioritised report where each
 finding carries a CSS selector, the measured value, the threshold it missed, and a concrete fix.
 
-Catalog task: `HLTH-046`. Part of [thousand](../../README.md).
+Catalog task: `HLTH-046`. Part of [722 things to build](https://github.com/JesseRWeigel/722-things-to-build).
 
 ## What the brief asked for, and what this actually does
 
